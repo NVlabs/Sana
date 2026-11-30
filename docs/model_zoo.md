@@ -52,6 +52,14 @@
 | SANA-Video 2.0 5B 4-step preview | 720p | [SANA-Video_2.0_5B_720p_4step](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p_4step) | --- | bf16 inference | T2V-only DMD preview (81 frames at 16 FPS or 193 frames at 24 FPS) |
 | SANA-Video 2.0 14B | 480p | Coming soon | Coming soon | bf16 | 40-layer hybrid-attention model |
 
+### SANA-Video 2.5
+
+[Documentation](sana_video25.md)
+
+| Model | Reso | pth link | diffusers | Precision | Description |
+| --- | --- | --- | --- | --- | --- |
+| SANA-Video 2.5 | 768p | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) | --- | bf16 | Text to video with synchronized 32 kHz stereo audio, 5–15 seconds at 24 FPS |
+
 ### [SANA-WM](https://arxiv.org/abs/2605.15178)
 
 [Documentation](sana_wm.md)

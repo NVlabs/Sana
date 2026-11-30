@@ -552,3 +552,47 @@ def model_v2v_init_config(config: SanaVideoConfig, latent_size: int = 32):
         softmax_attn_type=config.model.softmax_attn_type,
     )
     return model_kwargs
+
+
+@dataclass
+class SanaVideo25ModelConfig(BaseConfig):
+    model: str = "SanaVideo25"
+    load_from: Optional[str] = None
+    text_encoder: str = "Qwen/Qwen3-VL-4B-Instruct"
+    text_max_length: int = 1024
+    audio_vae: str = "MiniMaxAI/MiniMax-H3"
+
+
+@dataclass
+class SanaVideo25DataConfig(BaseConfig):
+    manifest: str = "data/av_toy_data/metadata.jsonl"
+    height: int = 768
+    width: int = 1344
+    duration: int = 5  # seconds
+    fps: int = 24
+    num_workers: int = 2
+
+
+@dataclass
+class SanaVideo25TrainConfig(BaseConfig):
+    lora_rank: int = 32
+    lora_alpha: float = 32.0
+    lr: float = 1e-4
+    weight_decay: float = 0.01
+    grad_clip: float = 1.0
+    max_steps: int = 1000
+    save_every: int = 500
+    log_every: int = 10
+    video_shift: float = 6.0
+    audio_shift: float = 2.0
+    text_dropout: float = 0.1
+    seed: int = 42
+
+
+@dataclass
+class SanaVideo25Config(BaseConfig):
+    model: SanaVideo25ModelConfig = field(default_factory=SanaVideo25ModelConfig)
+    data: SanaVideo25DataConfig = field(default_factory=SanaVideo25DataConfig)
+    train: SanaVideo25TrainConfig = field(default_factory=SanaVideo25TrainConfig)
+    vae: AEConfig = field(default_factory=AEConfig)
+    work_dir: str = "output/sana_video25_lora"

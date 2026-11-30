@@ -53,8 +53,8 @@ window.SV25 = {
   {
    "title": "Painting lesson",
    "meta": "10 s · 2 shots · dialogue",
-   "mp4": "https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/media/src/talk/case_T06_s4506.mp4",
-   "poster": "https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/media/talk/case_T06_s4506.jpg",
+   "mp4": "https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/media/src/talk/case_T06_g40065.mp4",
+   "poster": "https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/media/talk/case_T06_g40065.jpg",
    "prompt": "[Shot 1] Live-action, photorealistic, a medium two-shot frames a sunlit artist's studio with tall windows, canvases leaning against the walls and jars of brushes on a wooden table. An elderly painter in his seventies with white hair, round glasses and a paint-stained smock stands beside a teenage girl who is painting a seascape on an easel, and the old man with a soft, patient voice (S1) says: <d>[English] Slower. Let the colors breathe.</d> [Shot 2] At 00:05.000, the camera cuts to a close-up of the girl's face as she steps back from the canvas, her eyes lighting up, and the girl with a soft, delighted voice (S2) says: <d>[English] Oh, I see it now. It looks like real water.</d> Do not display spoken dialogue as subtitles or captions anywhere in the video. Text naturally present within the scene is allowed.\n\nSound: The soft swish of a brush across canvas, the gentle tap of a brush against a glass jar, birds outside the open window and the quiet creak of a wooden floor.\n\nMusic: N/A"
   },
   {

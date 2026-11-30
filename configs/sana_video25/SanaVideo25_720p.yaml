@@ -1,0 +1,36 @@
+work_dir: output/sana_video25_lora
+model:
+  model: SanaVideo25
+  load_from: hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5.safetensors
+  text_encoder: Qwen/Qwen3-VL-4B-Instruct
+  text_max_length: 1024
+  audio_vae: MiniMaxAI/MiniMax-H3
+vae:
+  vae_type: LTX2VAE_diffusers
+  vae_pretrained: output/pretrained_models/LTX-2.3-Diffusers
+  weight_dtype: bfloat16
+  vae_latent_dim: 128
+  vae_downsample_rate: 32
+  vae_stride: [8, 32, 32]
+  sample_posterior: false
+  use_causal_encode: true
+data:
+  manifest: data/av_toy_data/metadata.jsonl
+  height: 704
+  width: 1280
+  duration: 5
+  fps: 24
+  num_workers: 2
+train:
+  lora_rank: 32
+  lora_alpha: 32.0
+  lr: 1.0e-4
+  weight_decay: 0.01
+  grad_clip: 1.0
+  max_steps: 1000
+  save_every: 500
+  log_every: 10
+  video_shift: 6.0
+  audio_shift: 2.0
+  text_dropout: 0.1
+  seed: 42

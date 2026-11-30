@@ -58,3 +58,4 @@ from .sana_U_shape_multi_scale import (
     SanaUMSBlock,
 )
 from .sana_video2 import SanaVideo2, SanaVideo2_5B, SanaVideo2_14B
+from .sana_video25 import SanaVideo25, SanaVideo25Model

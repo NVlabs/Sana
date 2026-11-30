@@ -58,7 +58,7 @@
 
 | Model | Reso | pth link | diffusers | Precision | Description |
 | --- | --- | --- | --- | --- | --- |
-| SANA-Video 2.5 | 720p | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) | --- | bf16 | Text to video with synchronized 32 kHz stereo audio, 5–15 seconds at 24 FPS |
+| SANA-Video 2.5 | 768p | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) | --- | bf16 | Text to video with synchronized 32 kHz stereo audio, 5–15 seconds at 24 FPS |
 
 ### [SANA-WM](https://arxiv.org/abs/2605.15178)
 

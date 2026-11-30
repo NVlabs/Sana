@@ -17,7 +17,7 @@
 """LoRA fine-tuning of SANA-Video 2.5 on clips with audio.
 
 torchrun --nproc_per_node=8 train_video_scripts/train_sana_video25.py \
-    --config_path=configs/sana_video25/SanaVideo25_720p.yaml
+    --config_path=configs/sana_video25/SanaVideo25_768p.yaml
 """
 
 import os

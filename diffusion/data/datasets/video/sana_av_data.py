@@ -111,7 +111,7 @@ def save_av_clip(path, frames, waveform, fps, sample_rate=32000):
 
 
 class SanaAVDataset(Dataset):
-    def __init__(self, manifest, num_frames=121, fps=24, height=704, width=1280, sample_rate=32000):
+    def __init__(self, manifest, num_frames=121, fps=24, height=768, width=1344, sample_rate=32000):
         root = os.path.dirname(os.path.abspath(manifest))
         with open(manifest) as f:
             self.items = [json.loads(line) for line in f if line.strip()]

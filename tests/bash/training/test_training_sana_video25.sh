@@ -6,13 +6,13 @@ WORK_DIR=output/test_sana_video25_ci
 
 echo "Setting up test data..."
 python tools/create_av_toy_data.py --output_dir data/av_toy_data_ci --num_clips 2 --seconds 2
-VAE_DIR=$(python -c "import yaml; print(yaml.safe_load(open('configs/sana_video25/SanaVideo25_720p.yaml'))['vae']['vae_pretrained'])")
+VAE_DIR=$(python -c "import yaml; print(yaml.safe_load(open('configs/sana_video25/SanaVideo25_768p.yaml'))['vae']['vae_pretrained'])")
 hf download Efficient-Large-Model/$(basename $VAE_DIR) --include "vae/*" --local-dir $VAE_DIR
 
 echo "Testing SANA-Video 2.5 LoRA training"
 torchrun --nproc_per_node=2 --master_port=$((RANDOM % 10000 + 20000)) \
     train_video_scripts/train_sana_video25.py \
-    --config_path=configs/sana_video25/SanaVideo25_720p.yaml \
+    --config_path=configs/sana_video25/SanaVideo25_768p.yaml \
     --model.load_from=$MODEL_PATH \
     --data.manifest=data/av_toy_data_ci/metadata.jsonl \
     --data.height=256 --data.width=448 --data.duration=1 \
@@ -21,7 +21,7 @@ torchrun --nproc_per_node=2 --master_port=$((RANDOM % 10000 + 20000)) \
 
 echo "Testing SANA-Video 2.5 inference with the trained LoRA"
 python inference_video_scripts/inference_sana_video25.py \
-    --config=configs/sana_video25/SanaVideo25_720p.yaml \
+    --config=configs/sana_video25/SanaVideo25_768p.yaml \
     --model_path=$MODEL_PATH \
     --lora_path=$WORK_DIR/checkpoints/lora_step_000002.safetensors \
     --txt_file=asset/samples/sana_video25_demo.txt \

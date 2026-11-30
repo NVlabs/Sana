@@ -81,10 +81,10 @@ python inference_video_scripts/v2v/inference_sana_streaming.py \
     --video_path=hf://Efficient-Large-Model/SANA-Streaming/source/09_style_transfer_source.mp4 \
     --output_dir=results/sana_streaming_long_ci
 
-VAE_DIR=$(python -c "import yaml; print(yaml.safe_load(open('configs/sana_video25/SanaVideo25_720p.yaml'))['vae']['vae_pretrained'])")
+VAE_DIR=$(python -c "import yaml; print(yaml.safe_load(open('configs/sana_video25/SanaVideo25_768p.yaml'))['vae']['vae_pretrained'])")
 hf download Efficient-Large-Model/$(basename $VAE_DIR) --include "vae/*" --local-dir $VAE_DIR
 python inference_video_scripts/inference_sana_video25.py \
-    --config=configs/sana_video25/SanaVideo25_720p.yaml \
+    --config=configs/sana_video25/SanaVideo25_768p.yaml \
     --model_path=hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5.safetensors \
     --txt_file=asset/samples/sana_video25_demo.txt \
     --height=256 --width=448 --duration=1 --steps=2 \

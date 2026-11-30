@@ -17,7 +17,7 @@
 """Text to video with synchronized audio using SANA-Video 2.5.
 
 python inference_video_scripts/inference_sana_video25.py \
-    --config configs/sana_video25/SanaVideo25_720p.yaml \
+    --config configs/sana_video25/SanaVideo25_768p.yaml \
     --prompt "A street drummer plays a fast rhythm on plastic buckets at a busy crossing"
 """
 
@@ -48,7 +48,7 @@ def empty_cache():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", default="configs/sana_video25/SanaVideo25_720p.yaml")
+    parser.add_argument("--config", default="configs/sana_video25/SanaVideo25_768p.yaml")
     parser.add_argument("--model_path", default=None, help="Overrides model.load_from in the config.")
     parser.add_argument("--lora_path", default=None, help="LoRA weights saved by train_sana_video25.py.")
     parser.add_argument("--prompt", default=None)
@@ -64,8 +64,8 @@ def main():
         default="small",
         help=f"Prompt rewriter: {', '.join(f'{k} ({v})' for k, v in REWRITERS.items())}, or a Hugging Face model id.",
     )
-    parser.add_argument("--height", type=int, default=704)
-    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=768)
+    parser.add_argument("--width", type=int, default=1344)
     parser.add_argument("--duration", type=int, default=5, help="Seconds.")
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--steps", type=int, default=AVSamplerConfig.steps)

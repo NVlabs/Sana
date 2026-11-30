@@ -566,8 +566,8 @@ class SanaVideo25ModelConfig(BaseConfig):
 @dataclass
 class SanaVideo25DataConfig(BaseConfig):
     manifest: str = "data/av_toy_data/metadata.jsonl"
-    height: int = 704
-    width: int = 1280
+    height: int = 768
+    width: int = 1344
     duration: int = 5  # seconds
     fps: int = 24
     num_workers: int = 2

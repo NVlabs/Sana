@@ -206,7 +206,7 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 .sec-head h2, .cite h2 { margin: 0 0 14px; font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.08; letter-spacing: -0.035em; font-weight: 700; }
 .sec-head p { margin: 0; color: var(--muted); font-size: 1.05rem; }
 
-.abstract { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; }
+.abstract { display: block; }
 
 /* hero demo video */
 .demo { margin: 0; padding: 10px; }
@@ -215,9 +215,13 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 .demo figcaption .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); flex: 0 0 auto; }
 .demo figcaption .hint { margin-left: auto; font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
 /* abstract: lead paragraph beside the latency race */
-.abs-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px; align-items: start; }
-.abs-top .lead { margin-top: 0; }
-@media (max-width: 1020px) { .abs-top { grid-template-columns: 1fr; } }
+.abs-top { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 56px; align-items: start; margin: 6px 0 44px; }
+.abs-top .lead { margin: 0 0 22px; max-width: none; }
+.abs-top .body { max-width: none; }
+.abs-top .race { position: sticky; top: 96px; }
+.abstract .pillars { gap: 20px; margin-bottom: 0; }
+.abstract .pillars article { padding: 26px 26px 24px; }
+@media (max-width: 1020px) { .abs-top { grid-template-columns: 1fr; gap: 32px; } .abs-top .race { position: static; } }
 .lead { margin: 0 0 28px; max-width: 78ch; font-size: clamp(1.06rem, 1.45vw, 1.22rem); line-height: 1.6; letter-spacing: -0.005em; color: var(--text-2); font-weight: 400; }
 .lead strong { color: var(--text-strong); }
 .pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }

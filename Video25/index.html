@@ -243,22 +243,24 @@
       <section class="section" id="abstract">
         <div class="wrap abstract">
           <div class="sec-label"><span>00</span>Abstract</div>
-          <div>
-            <div class="abs-top">
-  <p class="lead">We introduce <strong>SANA-Video 2.5</strong>, a 16B model that generates 5–15 s 768p videos with synchronised sound in seconds on a single GPU. Linear attention keeps a fixed-size state at any length, suiting long-horizon generation. SANA-Video 2.5 first scales the hybrid linear-attention backbone of SANA-Video 2.0 to 16B parameters and 15 s clips with sound. Core designs include:</p>
-            <aside class="glass race" aria-labelledby="race-title">
-              <div class="race-head">
-                <div>
-                  <p class="label">One GB200 · 1344×768 · with audio</p>
-                  <h2 id="race-title">Seconds to generate a 15 s clip</h2>
-                </div>
-                <span class="chip">faster than real time</span>
-              </div>
-              <div class="race-rows" data-race></div>
-              <div class="race-foot"><span>log scale</span><span><i class="rt-key"></i>15 s · real time</span></div>
-            </aside>
+          <div class="abs-top">
+            <div class="abs-text">
+              <p class="lead">We introduce <strong>SANA-Video 2.5</strong>, a 16B model that generates 5–15 s 768p videos with synchronised sound in seconds on a single GPU. Linear attention keeps a fixed-size state at any length, suiting long-horizon generation. SANA-Video 2.5 first scales the hybrid linear-attention backbone of SANA-Video 2.0 to 16B parameters and 15 s clips with sound. Core designs include:</p>
+              <p class="body">On one GB200, the 4-step student generates a 5 s 768p clip with audio in <b>2.9 s</b>, 44× faster than the 50-step teacher and 6–7× faster than few-step H3 models, yet scores higher than both on HPSv3. The 8-step student generates a 15 s clip in 14.7 s, faster than 8-step LTX-2.5 distilled (20.8 s), and in <b>9.0 s</b> with Sol-Engine, MXFP8 and a tiny VAE decoder. Fine-tuned with read-only reference banks, the model further generates video and sound from multiple reference images, clips and sounds.</p>
             </div>
-            <div class="pillars">
+            <aside class="glass race" aria-labelledby="race-title">
+                <div class="race-head">
+                  <div>
+                    <p class="label">One GB200 · 1344×768 · with audio</p>
+                    <h2 id="race-title">Seconds to generate a 15 s clip</h2>
+                  </div>
+                  <span class="chip">faster than real time</span>
+                </div>
+                <div class="race-rows" data-race></div>
+                <div class="race-foot"><span>log scale</span><span><i class="rt-key"></i>15 s · real time</span></div>
+              </aside>
+          </div>
+          <div class="pillars">
               <article>
                 <span class="pnum">01</span>
                 <h3>Parallel audio stream</h3>
@@ -275,8 +277,6 @@
                 <p>4- and 8-step students learn from the stronger 33B MiniMax-H3 in its own latent space, and a Gauss–Newton pullback through a learned adapter raises the realised cosine of the teacher's update from 0.33 to 0.88.</p>
               </article>
             </div>
-            <p class="body">On one GB200, the 4-step student generates a 5 s 768p clip with audio in <b>2.9 s</b>, 44× faster than the 50-step teacher and 6–7× faster than few-step H3 models, yet scores higher than both on HPSv3. The 8-step student generates a 15 s clip in 14.7 s, faster than 8-step LTX-2.5 distilled (20.8 s), and in <b>9.0 s</b> with Sol-Engine, MXFP8 and a tiny VAE decoder. Fine-tuned with read-only reference banks, the model further generates video and sound from multiple reference images, clips and sounds.</p>
-          </div>
         </div>
       </section>
 

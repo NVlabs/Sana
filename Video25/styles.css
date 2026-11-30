@@ -156,6 +156,20 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 .hero-stats span { color: var(--muted); font-size: 0.82rem; }
 .buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 .hero-lede + .buttons { margin-top: 24px; }
+/* owner badge: NVIDIA | SANA */
+.owner-lockup { display: inline-flex; align-items: center; gap: 16px; max-width: 100%; margin-top: 22px; padding: 12px 18px 12px 16px; border: 1px solid rgba(var(--fg-rgb), 0.12); border-radius: 10px; background: linear-gradient(115deg, rgba(118, 185, 0, 0.13), rgba(118, 185, 0, 0) 58%), rgba(var(--fg-rgb), 0.03); color: var(--text); transition: transform 0.2s, border-color 0.2s; }
+.owner-lockup:hover { transform: translateY(-2px); border-color: rgba(118, 185, 0, 0.55); }
+.owner-lockup:focus-visible { outline: 2px solid #76b900; outline-offset: 3px; }
+.owner-nv { display: block; flex: 0 0 auto; }
+.owner-nv .nv-logo { display: block; width: 108px; height: auto; fill: var(--text); }
+.owner-nv .nv-logo .nv-eye { fill: #76b900; }
+.owner-div { flex: 0 0 auto; width: 1px; height: 34px; background: rgba(var(--fg-rgb), 0.16); }
+.owner-project { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.owner-sana { display: block; flex: 0 0 auto; width: 72px; height: auto; }
+.owner-word { display: flex; flex-direction: column; justify-content: center; line-height: 1; }
+.owner-word strong { color: var(--text-strong); font-size: 1.02rem; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+.owner-word small { margin-top: 6px; color: var(--muted); font-family: var(--mono); font-size: 0.62rem; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap; }
+@media (max-width: 420px) { .owner-lockup { flex-wrap: wrap; gap: 12px 14px; } .owner-div { display: none; } .owner-project { flex: 1 1 100%; padding-top: 11px; border-top: 1px solid rgba(var(--fg-rgb), 0.1); } }
 .btn { display: inline-flex; align-items: center; padding: 11px 20px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(var(--fg-rgb), 0.04);
   font-size: 0.9rem; font-weight: 600; transition: border-color 0.2s, background 0.2s, transform 0.2s; }
 .btn:hover { border-color: rgba(var(--fg-rgb), 0.3); transform: translateY(-1px); }

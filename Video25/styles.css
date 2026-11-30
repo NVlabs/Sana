@@ -133,7 +133,7 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
   width: min(1520px, calc(100vw - 24px)); height: clamp(150px, 18.5vw, 290px); }
 .hero-grain { position: absolute; inset: 0; z-index: -1; opacity: 0.06; pointer-events: none;
   background-image: radial-gradient(rgba(var(--fg-rgb), 0.6) 0.5px, transparent 0.5px); background-size: 3px 3px; }
-.hero-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 56px; align-items: center; padding: 116px 0 calc(clamp(150px, 18.5vw, 290px) + 56px); }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); gap: 56px; align-items: center; padding: 116px 0 calc(clamp(150px, 18.5vw, 290px) + 56px); }
 .kicker { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 22px; padding: 6px 14px 6px 10px; border-radius: 999px;
   border: 1px solid var(--line-2); background: rgba(var(--fg-rgb), 0.04); color: var(--muted); font-size: 0.78rem; font-weight: 600; letter-spacing: 0.04em; }
 .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 0 var(--green-glow); animation: pulse 2.4s infinite; }
@@ -207,6 +207,17 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 .sec-head p { margin: 0; color: var(--muted); font-size: 1.05rem; }
 
 .abstract { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 40px; }
+
+/* hero demo video */
+.demo { margin: 0; padding: 10px; }
+.demo video { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 10px; background: #000; object-fit: cover; }
+.demo figcaption { display: flex; align-items: center; gap: 8px; margin: 10px 4px 2px; color: var(--muted); font-size: 0.8rem; }
+.demo figcaption .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 10px var(--green); flex: 0 0 auto; }
+.demo figcaption .hint { margin-left: auto; font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+/* abstract: lead paragraph beside the latency race */
+.abs-top { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px; align-items: start; }
+.abs-top .lead { margin-top: 0; }
+@media (max-width: 1020px) { .abs-top { grid-template-columns: 1fr; } }
 .lead { margin: 0 0 28px; max-width: 78ch; font-size: clamp(1.06rem, 1.45vw, 1.22rem); line-height: 1.6; letter-spacing: -0.005em; color: var(--text-2); font-weight: 400; }
 .lead strong { color: var(--text-strong); }
 .pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }

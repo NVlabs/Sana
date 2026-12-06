@@ -215,11 +215,15 @@ Clips are resized to cover `data.height` × `data.width`, center-cropped, and
 sampled at `data.fps` for `data.duration` seconds. The audio is resampled to
 32 kHz stereo and aligned to the first video frame.
 
-Create eight synthetic clips to check the pipeline:
+To check the pipeline, download eight short toy clips (a bouncing ball whose tone follows its height, with a
+click at every bounce; about 1 MB in total). Only this folder of the assets repository is downloaded:
 
 ```bash
-python tools/create_av_toy_data.py --output_dir data/av_toy_data
+hf download Efficient-Large-Model/Sana-assets --repo-type dataset \
+  --include "Video25/av_toy_data/*" --local-dir data
 ```
+
+This writes `data/Video25/av_toy_data/metadata.jsonl`, the default `data.manifest`.
 
 ### Run
 

@@ -5,7 +5,7 @@ MODEL_PATH=${MODEL_PATH:-hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/S
 WORK_DIR=output/test_sana_video25_ci
 
 echo "Setting up test data..."
-python tools/create_av_toy_data.py --output_dir data/av_toy_data_ci --num_clips 2 --seconds 2
+hf download Efficient-Large-Model/Sana-assets --repo-type dataset --include "Video25/av_toy_data/*" --local-dir data
 VAE_DIR=$(python -c "import yaml; print(yaml.safe_load(open('configs/sana_video25/SanaVideo25_768p.yaml'))['vae']['vae_pretrained'])")
 hf download Efficient-Large-Model/$(basename $VAE_DIR) --include "vae/*" --local-dir $VAE_DIR
 
@@ -14,7 +14,7 @@ torchrun --nproc_per_node=2 --master_port=$((RANDOM % 10000 + 20000)) \
     train_video_scripts/train_sana_video25.py \
     --config_path=configs/sana_video25/SanaVideo25_768p.yaml \
     --model.load_from=$MODEL_PATH \
-    --data.manifest=data/av_toy_data_ci/metadata.jsonl \
+    --data.manifest=data/Video25/av_toy_data/metadata.jsonl \
     --data.height=256 --data.width=448 --data.duration=1 \
     --train.max_steps=2 --train.save_every=2 --train.log_every=1 \
     --work_dir=$WORK_DIR

@@ -22,7 +22,6 @@ phases come from the time of each token in seconds.
 """
 
 import copy
-import json
 import math
 import re
 from dataclasses import dataclass
@@ -454,9 +453,6 @@ def merge_lora(model: nn.Module) -> None:
 
 # ----------------------------------------------------------------------------- few-step model
 
-FEWSTEP_LORA_FORMAT = "sana_video25_fewstep_lora"
-
-
 def enable_fewstep(model: SanaVideo25Model) -> None:
     """Add the time-gap embeddings of the few-step model: each timestep embedding gets a copy that embeds
     ``sigma - target_sigma``, with a zero output layer, so the model is unchanged until its weights are loaded."""
@@ -473,47 +469,6 @@ def enable_fewstep(model: SanaVideo25Model) -> None:
         setattr(owner, name, embedder)
 
 
-def load_fewstep_lora(path: str) -> tuple:
-    """Read the few-step LoRA (local or ``hf://``). Returns (tensors, metadata)."""
-    from safetensors import safe_open
-
-    from sana.tools import hf_download_or_fpath
-
-    with safe_open(hf_download_or_fpath(path), "pt") as f:
-        metadata, tensors = f.metadata() or {}, {k: f.get_tensor(k) for k in f.keys()}
-    if metadata.get("format") != FEWSTEP_LORA_FORMAT:
-        raise ValueError(f"{path} is not a SANA-Video 2.5 few-step LoRA.")
-    return tensors, metadata
-
-
-@torch.no_grad()
-def apply_fewstep_lora(state: dict, lora: dict, metadata: dict, scale: float = 1.0, device="cpu") -> dict:
-    """Turn the base model's state dict into the few-step model's, in place.
-
-    The LoRA file holds ``<module>.lora_a.weight`` / ``<module>.lora_b.weight`` (``W += alpha / rank * B @ A``),
-    exact updates ``<param>.diff`` for norms, biases and small tables, and the time-gap embeddings that only the
-    few-step model has (listed in the ``added`` metadata). Call ``enable_fewstep`` on the model before loading.
-    """
-    factor = scale * float(metadata["alpha"]) / int(metadata["rank"])
-    added = set(json.loads(metadata.get("added", "[]")))
-    for key, value in lora.items():
-        if key.endswith(".lora_b.weight"):
-            continue
-        if key.endswith(".lora_a.weight"):
-            name = key[: -len(".lora_a.weight")] + ".weight"
-            lora_b = lora[key.replace(".lora_a.", ".lora_b.")].to(device, torch.float32)
-            update = lora_b @ value.to(device, torch.float32)
-            update = factor * update.reshape(state[name].shape)
-        elif key.endswith(".diff"):
-            name, update = key[: -len(".diff")], scale * value.to(device, torch.float32)
-        elif key in added:
-            state[key] = value
-            continue
-        else:
-            raise KeyError(f"Unexpected tensor in the few-step LoRA: {key}")
-        state[name] = (state[name].to(device, torch.float32) + update).to(state[name].dtype).cpu()
-    return state
-
 __all__ = [
     "AudioBlock",
     "AudioTransformerConfig",
@@ -522,9 +477,7 @@ __all__ = [
     "SanaVideo25Vision",
     "AVCrossAttention",
     "add_lora",
-    "apply_fewstep_lora",
     "enable_fewstep",
-    "load_fewstep_lora",
     "load_weights",
     "merge_lora",
 ]

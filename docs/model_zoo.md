@@ -59,7 +59,7 @@
 | Model | Reso | pth link | diffusers | Precision | Description |
 | --- | --- | --- | --- | --- | --- |
 | SANA-Video 2.5 | 768p | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) | --- | bf16 | Text to video with synchronized 32 kHz stereo audio, 5–15 seconds at 24 FPS; 30 steps with CFG |
-| SANA-Video 2.5 few-step LoRA | 768p | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) | --- | bf16 | Few-step LoRA of the base model (`checkpoints/SANA_Video_2.5_fewstep_lora.safetensors`): 8 or 4 steps, no CFG |
+| SANA-Video 2.5 few-step | 768p | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) | --- | bf16 | Few-step model distilled from the base model (`checkpoints/SANA_Video_2.5_fewstep.safetensors`): 8 or 4 steps, no CFG |
 
 ### [SANA-WM](https://arxiv.org/abs/2605.15178)
 

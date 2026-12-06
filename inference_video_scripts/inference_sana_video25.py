@@ -20,7 +20,7 @@ python inference_video_scripts/inference_sana_video25.py \
     --config configs/sana_video25/SanaVideo25_768p.yaml \
     --prompt "A street drummer plays a fast rhythm on plastic buckets at a busy crossing"
 
-Add --fewstep for the few-step LoRA (8 steps by default, or --steps 4, no guidance).
+Add --fewstep for the few-step model (8 steps by default, or --steps 4, no guidance).
 """
 
 import argparse
@@ -39,9 +39,7 @@ from diffusion.model.builder import get_vae, vae_decode
 from diffusion.model.nets.sana_video25 import (
     SanaVideo25,
     add_lora,
-    apply_fewstep_lora,
     enable_fewstep,
-    load_fewstep_lora,
     load_weights,
     merge_lora,
 )
@@ -68,9 +66,10 @@ def main():
     parser.add_argument("--model_path", default=None, help="Overrides model.load_from in the config.")
     parser.add_argument("--lora_path", default=None, help="LoRA weights saved by train_sana_video25.py.")
     parser.add_argument(
-        "--fewstep", action="store_true", help="Apply the few-step LoRA (model.fewstep_lora) and sample without CFG."
+        "--fewstep",
+        action="store_true",
+        help="Use the few-step model (model.fewstep_load_from, or --model_path) and sample without CFG.",
     )
-    parser.add_argument("--fewstep_lora", default=None, help="Overrides model.fewstep_lora in the config.")
     parser.add_argument("--prompt", default=None)
     parser.add_argument("--txt_file", default=None, help="One prompt per line.")
     parser.add_argument(
@@ -123,13 +122,10 @@ def main():
     # 3. Joint denoising.
     with init_empty_weights():
         model = SanaVideo25()
-    state = load_weights(args.model_path or config.model.load_from)
+    default_path = config.model.fewstep_load_from if args.fewstep else config.model.load_from
+    state = load_weights(args.model_path or default_path)
     if args.fewstep:
         enable_fewstep(model)
-        if "video.delta_embedder.mlp.0.weight" not in state:  # base model: apply the few-step LoRA
-            lora, meta = load_fewstep_lora(args.fewstep_lora or config.model.fewstep_lora)
-            apply_fewstep_lora(state, lora, meta, device=device)
-            del lora
     model.load_state_dict(state, strict=True, assign=True)
     del state
     if args.lora_path:

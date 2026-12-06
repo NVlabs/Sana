@@ -27,7 +27,6 @@ from diffusion.model.nets.sana_video25 import (
     SanaVideo25Model,
     SanaVideo25Vision,
     add_lora,
-    apply_fewstep_lora,
     enable_fewstep,
     merge_lora,
 )
@@ -111,27 +110,6 @@ def test_fewstep_time_gap_starts_as_base_model():
         actual = model(video, audio, sigma, sigma, text, mask, fps, torch.zeros(1), torch.zeros(1))
     for a, b in zip(actual, expected):
         torch.testing.assert_close(a, b)
-
-
-def test_fewstep_lora_matches_its_definition():
-    model = tiny_model().eval()
-    enable_fewstep(model)
-    base = {k: v.clone() for k, v in model.state_dict().items() if "delta_embedder" not in k}
-    name = "audio.blocks.0.attn.q"
-    lora = {
-        name + ".lora_a.weight": torch.randn(2, 64),
-        name + ".lora_b.weight": torch.randn(64, 2),
-        "audio.proj_out.bias.diff": torch.randn(64),
-        "video.delta_embedder.mlp.2.bias": torch.randn(128),
-    }
-    added = '["video.delta_embedder.mlp.2.bias"]'
-    meta = {"format": "sana_video25_fewstep_lora", "rank": "2", "alpha": "2", "added": added}
-    state = apply_fewstep_lora(dict(base), lora, meta)
-    expected = base[name + ".weight"] + lora[name + ".lora_b.weight"] @ lora[name + ".lora_a.weight"]
-    torch.testing.assert_close(state[name + ".weight"], expected)
-    bias = "audio.proj_out.bias"
-    torch.testing.assert_close(state[bias], base[bias] + lora[bias + ".diff"])
-    assert torch.equal(state["video.delta_embedder.mlp.2.bias"], lora["video.delta_embedder.mlp.2.bias"])
 
 
 def test_fewstep_sampler_returns_finite_latents():

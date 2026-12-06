@@ -3,7 +3,7 @@
 SANA-Video 2.5 generates 1344×768 video with synchronized stereo audio from text.
 This release includes the model architecture, inference code with an optional
 prompt rewriter, a LoRA fine-tuning recipe, the 768p checkpoint, and a few-step
-LoRA that samples in 8 or 4 steps without guidance.
+model that samples in 8 or 4 steps without guidance.
 
 > **Release status:** Read the [paper](https://arxiv.org/abs/2611.37711), explore the [project page](https://nvlabs.github.io/Sana/Video25/),
 > or download the [SANA-Video 2.5 checkpoint](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
@@ -41,7 +41,7 @@ The repository holds two files in `checkpoints/`:
 | File | Content |
 | --- | --- |
 | `SANA_Video_2.5.safetensors` | Base model `state_dict` in BF16 (30-step sampler with CFG) |
-| `SANA_Video_2.5_fewstep_lora.safetensors` | Few-step LoRA of the base model (8 or 4 steps, no CFG) |
+| `SANA_Video_2.5_fewstep.safetensors` | Few-step model distilled from the base model, BF16 (8 or 4 steps, no CFG) |
 
 Optimizer and scheduler states are not included.
 
@@ -129,8 +129,19 @@ python inference_video_scripts/inference_sana_video25.py \
   --prompt_mode fast
 ```
 
-Each line of a prompt file is one prompt, plain or structured (see
-`asset/samples/sana_video25_demo.txt`). Each run writes `<index>_seed<seed>.mp4` with H.264 video and AAC stereo audio,
+Each line of a prompt file is one prompt, plain or structured. The sample files
+were tested with the default seed:
+
+| File | `--duration` | Prompts |
+| --- | --- | --- |
+| `asset/samples/sana_video25_demo.txt` | 5 | Fire-breathing T-rex, space battle, fire dancer |
+| `asset/samples/sana_video25_demo_10s.txt` | 10 | Two-shot dialogue: restaurant kitchen, anime rooftop, 3D garden robot |
+| `asset/samples/sana_video25_demo_15s.txt` | 15 | Three-shot lighthouse keeper with dialogue |
+
+The shot cut times in a prompt (`At 00:05.000`) assume its duration, so run each
+file with the `--duration` above.
+
+Each run writes `<index>_seed<seed>.mp4` with H.264 video and AAC stereo audio,
 and the final prompt to `<index>_seed<seed>.txt`. Height and width must be
 multiples of 32.
 
@@ -161,31 +172,15 @@ Default sampler settings:
 
 ### Few-step sampling
 
-`--fewstep` applies the few-step LoRA (`model.fewstep_lora`) to the base model
-and samples in 8 steps, or 4 with `--steps 4`, without classifier-free guidance:
+`--fewstep` loads the few-step model (`model.fewstep_load_from`), which was
+distilled from the base model, and samples in 8 steps, or 4 with `--steps 4`,
+without classifier-free guidance:
 
 ```bash
 python inference_video_scripts/inference_sana_video25.py \
   --config configs/sana_video25/SanaVideo25_768p.yaml \
   --txt_file asset/samples/sana_video25_demo.txt \
   --fewstep --steps 8
-```
-
-The few-step model was distilled from the base model. Its LoRA file holds
-low-rank updates of the weight matrices (`<module>.lora_a.weight` /
-`<module>.lora_b.weight`), exact updates of norms and biases
-(`<param>.diff`), and the time-gap embeddings that condition the few-step model
-on its target noise level. To save one few-step checkpoint instead:
-
-```bash
-python tools/merge_sana_video25_fewstep.py \
-  --model_path hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5.safetensors \
-  --fewstep_lora hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5_fewstep_lora.safetensors \
-  --output output/SANA_Video_2.5_fewstep.safetensors
-
-python inference_video_scripts/inference_sana_video25.py \
-  --config configs/sana_video25/SanaVideo25_768p.yaml \
-  --model_path output/SANA_Video_2.5_fewstep.safetensors --fewstep --prompt "..."
 ```
 
 | Setting | Value |

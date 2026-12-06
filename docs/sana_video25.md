@@ -2,7 +2,8 @@
 
 SANA-Video 2.5 generates 1344×768 video with synchronized stereo audio from text.
 This release includes the model architecture, inference code with an optional
-prompt rewriter, a LoRA fine-tuning recipe, and the 768p checkpoint.
+prompt rewriter, a LoRA fine-tuning recipe, the 768p checkpoint, and a few-step
+LoRA that samples in 8 or 4 steps without guidance.
 
 > **Release status:** Read the [paper](https://arxiv.org/abs/2611.37711), explore the [project page](https://nvlabs.github.io/Sana/Video25/),
 > or download the [SANA-Video 2.5 checkpoint](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
@@ -22,7 +23,9 @@ prompt rewriter, a LoRA fine-tuning recipe, and the 768p checkpoint.
   seconds, so video and audio tokens from the same moment line up.
 - Text encoder: [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct),
   hidden states of layers 6, 12, 18, 24, 30 and 36 concatenated; up to 1,024 prompt tokens.
-- Video VAE: LTX 2.3, 128 latent channels with `(8, 32, 32)` temporal/spatial strides.
+- Video VAE: [LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) (the convolutional decoder), 128 latent channels
+  with `(8, 32, 32)` temporal/spatial strides. Its weights are identical to the LTX 2.3 VAE, so SANA-Video 2.0 and
+  2.5 share one Diffusers-format copy.
 - Audio VAE: the 32 kHz waveform VAE of [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3)
   (`audio_vae` subfolder). The left and right channels are packed into one
   64-channel token, 40 tokens per second.
@@ -33,8 +36,14 @@ prompt rewriter, a LoRA fine-tuning recipe, and the 768p checkpoint.
 | --- | --- | --- |
 | SANA-Video 2.5 | 1344×768, 24 FPS, 5–15 seconds, 32 kHz stereo | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) |
 
-The checkpoint contains only the model `state_dict` in BF16; optimizer and
-scheduler states are not included.
+The repository holds two files in `checkpoints/`:
+
+| File | Content |
+| --- | --- |
+| `SANA_Video_2.5.safetensors` | Base model `state_dict` in BF16 (30-step sampler with CFG) |
+| `SANA_Video_2.5_fewstep_lora.safetensors` | Few-step LoRA of the base model (8 or 4 steps, no CFG) |
+
+Optimizer and scheduler states are not included.
 
 ## Code layout
 
@@ -55,7 +64,7 @@ bash environment_setup.sh sana
 conda activate sana
 ```
 
-Download the Diffusers-format LTX 2.3 VAE, or update `vae.vae_pretrained` in the
+Download the Diffusers-format LTX-2.5 video VAE (the same weights as the LTX 2.3 VAE), or update `vae.vae_pretrained` in the
 config to point to an existing copy:
 
 ```bash
@@ -149,6 +158,42 @@ Default sampler settings:
 | Video CFG | 3 while video σ > 0.85, then 6; applied for σ ∈ [0.5, 1]; CFG rescale 0.7 |
 | Audio CFG | 7, applied for σ ∈ [0.3, 1] |
 | Unconditional pass | one joint pass with the empty prompt for both streams (58 model evaluations) |
+
+### Few-step sampling
+
+`--fewstep` applies the few-step LoRA (`model.fewstep_lora`) to the base model
+and samples in 8 steps, or 4 with `--steps 4`, without classifier-free guidance:
+
+```bash
+python inference_video_scripts/inference_sana_video25.py \
+  --config configs/sana_video25/SanaVideo25_768p.yaml \
+  --txt_file asset/samples/sana_video25_demo.txt \
+  --fewstep --steps 8
+```
+
+The few-step model was distilled from the base model. Its LoRA file holds
+low-rank updates of the weight matrices (`<module>.lora_a.weight` /
+`<module>.lora_b.weight`), exact updates of norms and biases
+(`<param>.diff`), and the time-gap embeddings that condition the few-step model
+on its target noise level. To save one few-step checkpoint instead:
+
+```bash
+python tools/merge_sana_video25_fewstep.py \
+  --model_path hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5.safetensors \
+  --fewstep_lora hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5_fewstep_lora.safetensors \
+  --output output/SANA_Video_2.5_fewstep.safetensors
+
+python inference_video_scripts/inference_sana_video25.py \
+  --config configs/sana_video25/SanaVideo25_768p.yaml \
+  --model_path output/SANA_Video_2.5_fewstep.safetensors --fewstep --prompt "..."
+```
+
+| Setting | Value |
+| --- | --- |
+| Steps | 8 or 4; each step predicts the clean latents and re-noises them to the next noise level |
+| Video σ | 8 steps: 0.9998, 0.9766, 0.9472, 0.9089, 0.8569, 0.7823, 0.6664, 0.4613; 4 steps: every other value |
+| Audio σ | follows the video σ on the shared clock (flow shift 2) |
+| Guidance | none (one model evaluation per step) |
 
 ## Training
 

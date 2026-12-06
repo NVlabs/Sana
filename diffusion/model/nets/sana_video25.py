@@ -21,6 +21,8 @@ In every layer, AV Cross-Attention lets each stream read the other; its rotary
 phases come from the time of each token in seconds.
 """
 
+import copy
+import json
 import math
 import re
 from dataclasses import dataclass
@@ -194,11 +196,20 @@ class AudioTransformer(nn.Module):
         self.norm_out = nn.LayerNorm(d, elementwise_affine=False)
         self.proj_out = nn.Linear(d, cfg.latent_channels)
 
-    def modulation(self, audio_sigma, video_sigma, dtype):
-        """AV Cross-Attention: the query/key terms of a stream follow its own noise level, its gate the other's."""
+    def modulation(self, audio_sigma, video_sigma, dtype, audio_gap=None, video_gap=None):
+        """AV Cross-Attention: the query/key terms of a stream follow its own noise level, its gate the other's.
+
+        ``audio_gap`` / ``video_gap``: sigma minus target sigma of the few-step model (see ``enable_fewstep``).
+        """
         d, v = self.config.hidden_size, self.config.video_hidden_size
-        ta = F.silu(self.t_embedder(time_features(audio_sigma).to(dtype)))
-        tv = F.silu(self.video_t_embedder(time_features(video_sigma).to(dtype)))
+        ta = self.t_embedder(time_features(audio_sigma).to(dtype))
+        tv = self.video_t_embedder(time_features(video_sigma).to(dtype))
+        if getattr(self, "t_delta_embedder", None) is not None:
+            if audio_gap is None or video_gap is None:
+                raise ValueError("The few-step model needs the target sigmas of both streams.")
+            ta = ta + self.t_delta_embedder(time_features(audio_gap).to(dtype))
+            tv = tv + self.video_t_delta_embedder(time_features(video_gap).to(dtype))
+        ta, tv = F.silu(ta), F.silu(tv)
         audio_mod = self.t_block(ta).unflatten(-1, (9, d))
         av_audio = torch.cat((self.av_audio_affine(ta).unflatten(-1, (4, d)), self.av_audio_gate(tv)[:, None]), 1)
         av_video = torch.cat((self.av_video_affine(tv).unflatten(-1, (4, v)), self.av_video_gate(ta)[:, None]), 1)
@@ -259,11 +270,27 @@ class SanaVideo25Model(nn.Module):
         rate = self.audio.config.tokens_per_second
         return ((torch.arange(tokens, device=device, dtype=torch.float32) + 0.5) / rate)[None].expand(batch, -1)
 
-    def forward(self, video, audio, video_sigma, audio_sigma, text, text_mask, fps):
+    def forward(
+        self,
+        video,
+        audio,
+        video_sigma,
+        audio_sigma,
+        text,
+        text_mask,
+        fps,
+        target_video_sigma=None,
+        target_audio_sigma=None,
+    ):
         """
         video: (B, 128, T, H, W) latents; audio: (B, N, 64) latents; sigmas: (B,) in [0, 1];
         text: (B, L, 15360) Qwen3-VL features with mask (B, L); fps: (B,) frame rate of the video.
+        target_video_sigma / target_audio_sigma: (B,) target noise levels of the few-step model
+        (``enable_fewstep``); the base model takes none.
         """
+        fewstep = getattr(self.video, "delta_embedder", None) is not None
+        if fewstep != (target_video_sigma is not None and target_audio_sigma is not None):
+            raise ValueError("Target sigmas are required by the few-step model and only accepted by it.")
         v, s = self.video, self.audio
         batch = video.shape[0]
         text_mask = text_mask.bool()
@@ -275,12 +302,15 @@ class SanaVideo25Model(nn.Module):
         rope_linear = v.rope_linear(thw, x.device)
         rope_softmax = v.rope_softmax(thw, x.device)
         t = v.t_embedder(timestep)
+        if fewstep:
+            t = t + v.delta_embedder((video_sigma.float() - target_video_sigma.float()) * 1000).to(t.dtype)
         t0 = v.t_block(t)
         y, y_mask = v._prepare_condition(text, text_mask)
 
         a = s.x_embedder(audio.to(s.x_embedder.weight.dtype))
         audio_text = s.y_proj(s.y_norm(text.masked_fill(~text_mask[..., None], 0).to(a.dtype)))
-        modulation = s.modulation(audio_sigma, video_sigma, a.dtype)
+        gaps = (audio_sigma - target_audio_sigma, video_sigma - target_video_sigma) if fewstep else (None, None)
+        modulation = s.modulation(audio_sigma, video_sigma, a.dtype, *gaps)
         audio_seconds = self.audio_seconds(batch, audio.shape[1], audio.device)
         video_seconds = video_token_seconds(thw, fps.float().to(x.device), self.temporal_stride)
 
@@ -421,6 +451,69 @@ def merge_lora(model: nn.Module) -> None:
             setattr(parent, name.rsplit(".", 1)[-1], module.base)
 
 
+
+# ----------------------------------------------------------------------------- few-step model
+
+FEWSTEP_LORA_FORMAT = "sana_video25_fewstep_lora"
+
+
+def enable_fewstep(model: SanaVideo25Model) -> None:
+    """Add the time-gap embeddings of the few-step model: each timestep embedding gets a copy that embeds
+    ``sigma - target_sigma``, with a zero output layer, so the model is unchanged until its weights are loaded."""
+    if getattr(model.video, "delta_embedder", None) is not None:
+        return
+    pairs = ((model.video, "t_embedder", "delta_embedder"), (model.audio, "t_embedder", "t_delta_embedder"),
+             (model.audio, "video_t_embedder", "video_t_delta_embedder"))
+    for owner, source, name in pairs:
+        embedder = copy.deepcopy(getattr(owner, source))
+        last = embedder.mlp[2] if hasattr(embedder, "mlp") else embedder[2]
+        if not last.weight.is_meta:
+            nn.init.zeros_(last.weight)
+            nn.init.zeros_(last.bias)
+        setattr(owner, name, embedder)
+
+
+def load_fewstep_lora(path: str) -> tuple:
+    """Read the few-step LoRA (local or ``hf://``). Returns (tensors, metadata)."""
+    from safetensors import safe_open
+
+    from sana.tools import hf_download_or_fpath
+
+    with safe_open(hf_download_or_fpath(path), "pt") as f:
+        metadata, tensors = f.metadata() or {}, {k: f.get_tensor(k) for k in f.keys()}
+    if metadata.get("format") != FEWSTEP_LORA_FORMAT:
+        raise ValueError(f"{path} is not a SANA-Video 2.5 few-step LoRA.")
+    return tensors, metadata
+
+
+@torch.no_grad()
+def apply_fewstep_lora(state: dict, lora: dict, metadata: dict, scale: float = 1.0, device="cpu") -> dict:
+    """Turn the base model's state dict into the few-step model's, in place.
+
+    The LoRA file holds ``<module>.lora_a.weight`` / ``<module>.lora_b.weight`` (``W += alpha / rank * B @ A``),
+    exact updates ``<param>.diff`` for norms, biases and small tables, and the time-gap embeddings that only the
+    few-step model has (listed in the ``added`` metadata). Call ``enable_fewstep`` on the model before loading.
+    """
+    factor = scale * float(metadata["alpha"]) / int(metadata["rank"])
+    added = set(json.loads(metadata.get("added", "[]")))
+    for key, value in lora.items():
+        if key.endswith(".lora_b.weight"):
+            continue
+        if key.endswith(".lora_a.weight"):
+            name = key[: -len(".lora_a.weight")] + ".weight"
+            lora_b = lora[key.replace(".lora_a.", ".lora_b.")].to(device, torch.float32)
+            update = lora_b @ value.to(device, torch.float32)
+            update = factor * update.reshape(state[name].shape)
+        elif key.endswith(".diff"):
+            name, update = key[: -len(".diff")], scale * value.to(device, torch.float32)
+        elif key in added:
+            state[key] = value
+            continue
+        else:
+            raise KeyError(f"Unexpected tensor in the few-step LoRA: {key}")
+        state[name] = (state[name].to(device, torch.float32) + update).to(state[name].dtype).cpu()
+    return state
+
 __all__ = [
     "AudioBlock",
     "AudioTransformerConfig",
@@ -429,6 +522,9 @@ __all__ = [
     "SanaVideo25Vision",
     "AVCrossAttention",
     "add_lora",
+    "apply_fewstep_lora",
+    "enable_fewstep",
+    "load_fewstep_lora",
     "load_weights",
     "merge_lora",
 ]

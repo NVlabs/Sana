@@ -558,6 +558,7 @@ def model_v2v_init_config(config: SanaVideoConfig, latent_size: int = 32):
 class SanaVideo25ModelConfig(BaseConfig):
     model: str = "SanaVideo25"
     load_from: Optional[str] = None
+    fewstep_lora: Optional[str] = None  # few-step LoRA of the base model (8 or 4 steps, no guidance)
     text_encoder: str = "Qwen/Qwen3-VL-4B-Instruct"
     text_max_length: int = 1024
     audio_vae: str = "MiniMaxAI/MiniMax-H3"

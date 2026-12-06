@@ -100,3 +100,57 @@ def sample_av(model, video, audio, text, text_mask, null_text, null_mask, fps, c
         video = step(video, v, sv, float(video_sigmas[i + 1]))
         audio = step(audio, a, sa, float(audio_sigmas[i + 1]))
     return video, audio
+
+
+# ----------------------------------------------------------------------------- few-step sampling
+
+# Video noise levels of the few-step model, sigma_k = shift_6(0.999 * (1 - k / steps)); the 4-step grid is every
+# other point of the 8-step one. The model was distilled on exactly these points.
+FEWSTEP_VIDEO_SIGMAS = {
+    8: (0.9998332262, 0.9765623182, 0.9471688271, 0.9088703563, 0.8568977118, 0.7823363063, 0.6663702130, 0.4612543286),
+    4: (0.9998332262, 0.9471688271, 0.8568977118, 0.6663702130),
+}
+
+
+@dataclass
+class FewStepSamplerConfig:
+    steps: int = 8  # 8 or 4
+    audio_shift: float = 2.0
+    # Video flow shift that places the audio noise level on the shared clock; it grows with the number of video
+    # latent tokens (log-linear, then capped).
+    shift_tokens: tuple = (4290, 41400)
+    shift_range: tuple = (3.0, 22.141101)
+    shift_max: float = 18.0
+
+
+def fewstep_video_shift(tokens: int, cfg: FewStepSamplerConfig) -> float:
+    (lo, hi), (a, b) = cfg.shift_tokens, cfg.shift_range
+    ratio = min(1.0, max(0.0, (tokens - lo) / (hi - lo)))
+    return min(math.exp(math.log(a) + (math.log(b) - math.log(a)) * ratio), cfg.shift_max)
+
+
+@torch.no_grad()
+def sample_av_fewstep(model, video, audio, text, text_mask, fps, cfg=FewStepSamplerConfig(), seed=0):
+    """Few-step sampling without guidance. Each step predicts the clean latents (target sigma 0) and re-noises
+    them to the next sigma with fresh noise; the last step returns the prediction. The audio sigma follows the
+    video sigma on the shared training clock: unshift by the video flow shift, then shift by the audio one."""
+    if cfg.steps not in FEWSTEP_VIDEO_SIGMAS:
+        raise ValueError(f"The few-step model supports {sorted(FEWSTEP_VIDEO_SIGMAS)} steps.")
+    device, batch = audio.device, audio.shape[0]
+    video_shift = fewstep_video_shift(math.prod(video.shape[2:]), cfg)
+    video_sigmas = torch.tensor(FEWSTEP_VIDEO_SIGMAS[cfg.steps] + (0.0,), dtype=torch.float64)
+    audio_sigmas = shift_sigma(shift_sigma(video_sigmas, 1.0 / video_shift), cfg.audio_shift)
+    video_sigmas, audio_sigmas = video_sigmas.float().to(device), audio_sigmas.float().to(device)
+    generator = torch.Generator(device).manual_seed(int(seed) + 7919)
+    fps = torch.full((batch,), float(fps), device=device)
+    zero = torch.zeros(batch, device=device)
+    video, audio = video.float(), audio.float()
+    for i in range(cfg.steps):
+        sv, sa = video_sigmas[i].expand(batch), audio_sigmas[i].expand(batch)
+        v, a = model(video, audio, sv, sa, text, text_mask, fps, target_video_sigma=zero, target_audio_sigma=zero)
+        video, audio = video - video_sigmas[i] * v, audio - audio_sigmas[i] * a
+        if i < cfg.steps - 1:
+            for x, sigma in ((video, video_sigmas[i + 1]), (audio, audio_sigmas[i + 1])):
+                noise = torch.randn(x.shape, device=device, dtype=torch.float32, generator=generator)
+                x.mul_(1 - sigma).add_(sigma * noise)
+    return video, audio

@@ -19,6 +19,8 @@
 python inference_video_scripts/inference_sana_video25.py \
     --config configs/sana_video25/SanaVideo25_768p.yaml \
     --prompt "A street drummer plays a fast rhythm on plastic buckets at a busy crossing"
+
+Add --fewstep for the few-step LoRA (8 steps by default, or --steps 4, no guidance).
 """
 
 import argparse
@@ -34,9 +36,23 @@ from safetensors import safe_open
 from diffusion.data.datasets.video.sana_av_data import save_av_clip
 from diffusion.model.audio_vae import StereoAudioVAE
 from diffusion.model.builder import get_vae, vae_decode
-from diffusion.model.nets.sana_video25 import SanaVideo25, add_lora, load_weights, merge_lora
+from diffusion.model.nets.sana_video25 import (
+    SanaVideo25,
+    add_lora,
+    apply_fewstep_lora,
+    enable_fewstep,
+    load_fewstep_lora,
+    load_weights,
+    merge_lora,
+)
 from diffusion.model.qwen.qwen3_vl_text import Qwen3VLTextEncoder
-from diffusion.scheduler.sana_video25_sampler import AVSamplerConfig, initial_noise, sample_av
+from diffusion.scheduler.sana_video25_sampler import (
+    AVSamplerConfig,
+    FewStepSamplerConfig,
+    initial_noise,
+    sample_av,
+    sample_av_fewstep,
+)
 from diffusion.utils.av_prompt import REWRITERS, PromptRewriter, format_av_prompt
 from diffusion.utils.config import SanaVideo25Config
 
@@ -51,6 +67,10 @@ def main():
     parser.add_argument("--config", default="configs/sana_video25/SanaVideo25_768p.yaml")
     parser.add_argument("--model_path", default=None, help="Overrides model.load_from in the config.")
     parser.add_argument("--lora_path", default=None, help="LoRA weights saved by train_sana_video25.py.")
+    parser.add_argument(
+        "--fewstep", action="store_true", help="Apply the few-step LoRA (model.fewstep_lora) and sample without CFG."
+    )
+    parser.add_argument("--fewstep_lora", default=None, help="Overrides model.fewstep_lora in the config.")
     parser.add_argument("--prompt", default=None)
     parser.add_argument("--txt_file", default=None, help="One prompt per line.")
     parser.add_argument(
@@ -68,7 +88,9 @@ def main():
     parser.add_argument("--width", type=int, default=1344)
     parser.add_argument("--duration", type=int, default=5, help="Seconds.")
     parser.add_argument("--fps", type=int, default=24)
-    parser.add_argument("--steps", type=int, default=AVSamplerConfig.steps)
+    parser.add_argument(
+        "--steps", type=int, default=None, help=f"Default {AVSamplerConfig.steps}, or 8 with --fewstep (8 or 4)."
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--work_dir", default="output/sana_video25_samples")
     args = parser.parse_args()
@@ -89,7 +111,7 @@ def main():
 
     # 2. Text features.
     text_encoder = Qwen3VLTextEncoder(config.model.text_encoder, max_length=config.model.text_max_length, device=device)
-    null_text, null_mask = text_encoder("")
+    null_text, null_mask = text_encoder("")  # unused by the few-step model, which needs no guidance
     features = []
     for prompt in prompts:
         if text_encoder.num_tokens(prompt) > config.model.text_max_length:
@@ -101,7 +123,15 @@ def main():
     # 3. Joint denoising.
     with init_empty_weights():
         model = SanaVideo25()
-    model.load_state_dict(load_weights(args.model_path or config.model.load_from), strict=True, assign=True)
+    state = load_weights(args.model_path or config.model.load_from)
+    if args.fewstep:
+        enable_fewstep(model)
+        if "video.delta_embedder.mlp.0.weight" not in state:  # base model: apply the few-step LoRA
+            lora, meta = load_fewstep_lora(args.fewstep_lora or config.model.fewstep_lora)
+            apply_fewstep_lora(state, lora, meta, device=device)
+            del lora
+    model.load_state_dict(state, strict=True, assign=True)
+    del state
     if args.lora_path:
         with safe_open(args.lora_path, "pt") as f:
             meta, lora = f.metadata(), {k: f.get_tensor(k) for k in f.keys()}
@@ -118,6 +148,11 @@ def main():
     for text, text_mask in features:
         video, audio = initial_noise(latent_shape, audio_shape, args.seed, device)
         with torch.autocast("cuda", dtype=torch.bfloat16):
+            if args.fewstep:
+                fewstep_cfg = FewStepSamplerConfig(steps=args.steps or 8)
+                video, audio = sample_av_fewstep(model, video, audio, text, text_mask, args.fps, fewstep_cfg, args.seed)
+                latents.append((video.cpu(), audio.cpu()))
+                continue
             video, audio = sample_av(
                 model,
                 video,
@@ -127,7 +162,7 @@ def main():
                 null_text,
                 null_mask,
                 args.fps,
-                AVSamplerConfig(steps=args.steps),
+                AVSamplerConfig(steps=args.steps or AVSamplerConfig.steps),
                 args.seed,
             )
         latents.append((video.cpu(), audio.cpu()))

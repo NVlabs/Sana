@@ -27,9 +27,17 @@ from diffusion.model.nets.sana_video25 import (
     SanaVideo25Model,
     SanaVideo25Vision,
     add_lora,
+    apply_fewstep_lora,
+    enable_fewstep,
     merge_lora,
 )
-from diffusion.scheduler.sana_video25_sampler import AVSamplerConfig, initial_noise, sample_av
+from diffusion.scheduler.sana_video25_sampler import (
+    AVSamplerConfig,
+    FewStepSamplerConfig,
+    initial_noise,
+    sample_av,
+    sample_av_fewstep,
+)
 from diffusion.utils.av_prompt import format_av_prompt, parse_av_prompt
 
 
@@ -91,6 +99,50 @@ def test_sampler_returns_finite_latents():
     video, audio = sample_av(model, video, audio, text, mask, null_text, null_mask, 24, AVSamplerConfig(steps=3))
     assert video.shape == (1, 8, 3, 2, 4) and audio.shape == (1, 20, 64)
     assert torch.isfinite(video).all() and torch.isfinite(audio).all()
+
+
+def test_fewstep_time_gap_starts_as_base_model():
+    model = tiny_model().eval()
+    video, audio, text, mask, fps = tiny_inputs()
+    sigma = torch.tensor([0.7])
+    with torch.no_grad():
+        expected = model(video, audio, sigma, sigma, text, mask, fps)
+        enable_fewstep(model)
+        actual = model(video, audio, sigma, sigma, text, mask, fps, torch.zeros(1), torch.zeros(1))
+    for a, b in zip(actual, expected):
+        torch.testing.assert_close(a, b)
+
+
+def test_fewstep_lora_matches_its_definition():
+    model = tiny_model().eval()
+    enable_fewstep(model)
+    base = {k: v.clone() for k, v in model.state_dict().items() if "delta_embedder" not in k}
+    name = "audio.blocks.0.attn.q"
+    lora = {
+        name + ".lora_a.weight": torch.randn(2, 64),
+        name + ".lora_b.weight": torch.randn(64, 2),
+        "audio.proj_out.bias.diff": torch.randn(64),
+        "video.delta_embedder.mlp.2.bias": torch.randn(128),
+    }
+    added = '["video.delta_embedder.mlp.2.bias"]'
+    meta = {"format": "sana_video25_fewstep_lora", "rank": "2", "alpha": "2", "added": added}
+    state = apply_fewstep_lora(dict(base), lora, meta)
+    expected = base[name + ".weight"] + lora[name + ".lora_b.weight"] @ lora[name + ".lora_a.weight"]
+    torch.testing.assert_close(state[name + ".weight"], expected)
+    bias = "audio.proj_out.bias"
+    torch.testing.assert_close(state[bias], base[bias] + lora[bias + ".diff"])
+    assert torch.equal(state["video.delta_embedder.mlp.2.bias"], lora["video.delta_embedder.mlp.2.bias"])
+
+
+def test_fewstep_sampler_returns_finite_latents():
+    model = tiny_model().eval()
+    enable_fewstep(model)
+    _, _, text, mask, _ = tiny_inputs()
+    for steps in (8, 4):
+        video, audio = initial_noise((1, 8, 3, 2, 4), (1, 20, 64), seed=1, device="cpu")
+        video, audio = sample_av_fewstep(model, video, audio, text, mask, 24, FewStepSamplerConfig(steps=steps))
+        assert video.shape == (1, 8, 3, 2, 4) and audio.shape == (1, 20, 64)
+        assert torch.isfinite(video).all() and torch.isfinite(audio).all()
 
 
 def test_prompt_format():

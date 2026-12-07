@@ -285,12 +285,12 @@ We will try our best to achieve
 - [✅] SANA-Video: Linear DiT Video model, and real-time minute-length video generation
 - [✅] SANA-Video 2.0 training, inference, and 5B/14B model architecture
 - [✅] [SANA-Video 2.0 5B 720p weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p)
-- [✅] SANA-Video 2.5: joint audio-video generation (training, inference, and model architecture)
-- [✅] [SANA-Video 2.5 weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) (base model and few-step model)
 - [✅] RL Post-training: collaborate with [Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl)
 - [✅] SANA World Model
 - [✅] SANA-Streaming Video-to-Video Editing
 - [✅] SANA-Robot World Action Model
+- [✅] SANA-Video 2.5: joint audio-video generation (training, inference, and model architecture)
+- [✅] [SANA-Video 2.5 weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) (base model and few-step model)
 - [🚀] See you in the future
 
 ## 🤗 Acknowledgements

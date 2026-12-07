@@ -181,8 +181,7 @@ python inference_video_scripts/inference_sana_video25.py \
 The weights, text encoder and VAEs are downloaded on first use. More prompts, the 30-step base model and
 LoRA fine-tuning are in the [SANA-Video 2.5 guide](docs/sana_video25.md).
 
-SANA-Video 2.0: try the [5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo),
-watch the [5B release demo](https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video2/assets/release-demo/sana_video2_5b_720p_rooster.mp4),
+SANA-Video 2.0: try the [5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo)
 or follow the [SANA-Video 2.0 guide](docs/sana_video2.md).
 
 ### Inference with 🧨 diffusers

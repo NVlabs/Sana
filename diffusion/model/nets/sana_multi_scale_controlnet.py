@@ -14,6 +14,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import os
 from copy import deepcopy
 
 # This file is modified from https://github.com/PixArt-alpha/PixArt-sigma
@@ -34,9 +35,8 @@ if is_triton_module_available():
 
     _triton_modules_available = True
 
-_xformers_available = False
-if is_xformers_available():
-    _xformers_available = True
+# Follow DISABLE_XFORMERS like the SanaMS blocks, so the text mask format matches their attention path.
+_xformers_available = False if os.environ.get("DISABLE_XFORMERS", "0") == "1" else is_xformers_available()
 
 
 class ControlSanaMSBlock(Module):

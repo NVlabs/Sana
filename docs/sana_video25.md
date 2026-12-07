@@ -6,7 +6,7 @@ prompt rewriter, a LoRA fine-tuning recipe, the 768p checkpoint, and a few-step
 model that samples in 8 or 4 steps without guidance.
 
 > **Release status:** Read the [paper](https://arxiv.org/abs/2611.37711), explore the [project page](https://nvlabs.github.io/Sana/Video25/),
-> or download the [SANA-Video 2.5 checkpoint](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
+> or download the [base model and few-step model](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
 > It generates 5 to 15 seconds of 1344×768 video at 24 FPS with 32 kHz stereo audio.
 
 ## Architecture
@@ -40,8 +40,8 @@ The repository holds two files in `checkpoints/`:
 
 | File | Content |
 | --- | --- |
-| `SANA_Video_2.5.safetensors` | Base model `state_dict` in BF16 (30-step sampler with CFG) |
-| `SANA_Video_2.5_fewstep.safetensors` | Few-step model distilled from the base model, BF16 (8 or 4 steps, no CFG) |
+| [`SANA_Video_2.5.safetensors`](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5/blob/main/checkpoints/SANA_Video_2.5.safetensors) | Base model `state_dict` in BF16 (30-step sampler with CFG) |
+| [`SANA_Video_2.5_fewstep.safetensors`](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5/blob/main/checkpoints/SANA_Video_2.5_fewstep.safetensors) | Few-step model distilled from the base model, BF16 (8 or 4 steps, no CFG) |
 
 Optimizer and scheduler states are not included.
 

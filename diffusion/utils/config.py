@@ -559,7 +559,7 @@ class SanaVideo25ModelConfig(BaseConfig):
     model: str = "SanaVideo25"
     load_from: Optional[str] = None
     fewstep_load_from: Optional[str] = None  # few-step model distilled from the base model (8 or 4 steps, no CFG)
-    text_encoder: str = "Qwen/Qwen3-VL-4B-Instruct"
+    text_encoder: str = "hf://Efficient-Large-Model/SANA-Video_2.5/text_encoder"  # Qwen3-VL-4B-Instruct
     text_max_length: int = 1024
     audio_vae: str = "MiniMaxAI/MiniMax-H3"
 

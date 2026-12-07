@@ -3,12 +3,12 @@ model:
   model: SanaVideo25
   load_from: hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5.safetensors
   fewstep_load_from: hf://Efficient-Large-Model/SANA-Video_2.5/checkpoints/SANA_Video_2.5_fewstep.safetensors
-  text_encoder: Qwen/Qwen3-VL-4B-Instruct
+  text_encoder: hf://Efficient-Large-Model/SANA-Video_2.5/text_encoder  # Qwen3-VL-4B-Instruct
   text_max_length: 1024
   audio_vae: MiniMaxAI/MiniMax-H3
 vae:
   vae_type: LTX2VAE_diffusers
-  vae_pretrained: output/pretrained_models/LTX-2.3-Diffusers
+  vae_pretrained: Efficient-Large-Model/LTX-2.3-Diffusers  # LTX-2.5 video VAE, read from its vae/ subfolder
   weight_dtype: bfloat16
   vae_latent_dim: 128
   vae_downsample_rate: 32

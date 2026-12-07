@@ -19,6 +19,8 @@ from typing import List, Sequence, Tuple, Union
 import torch
 from transformers import AutoTokenizer, Qwen3VLForConditionalGeneration
 
+from sana.tools import resolve_hf_path
+
 
 class Qwen3VLTextEncoder:
     """Text-only Qwen3-VL encoder returning concatenated hidden states of several decoder layers.
@@ -41,6 +43,7 @@ class Qwen3VLTextEncoder:
         device="cuda",
     ):
         self.layers, self.max_length, self.device = tuple(layers), max_length, device
+        model_path = resolve_hf_path(model_path)  # a local directory, a Hub id, or hf://<owner>/<repo>/<subfolder>
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
         self.tokenizer.padding_side = "left"
         full_model = Qwen3VLForConditionalGeneration.from_pretrained(model_path, torch_dtype=torch.bfloat16)

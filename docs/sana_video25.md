@@ -36,7 +36,7 @@ model that samples in 8 or 4 steps without guidance.
 | --- | --- | --- |
 | SANA-Video 2.5 | 1344×768, 24 FPS, 5–15 seconds, 32 kHz stereo | [SANA-Video_2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) |
 
-The repository holds two files in `checkpoints/`:
+The repository holds the two model files in `checkpoints/` and the Qwen3-VL-4B-Instruct text encoder in `text_encoder/`:
 
 | File | Content |
 | --- | --- |
@@ -44,6 +44,9 @@ The repository holds two files in `checkpoints/`:
 | [`SANA_Video_2.5_fewstep.safetensors`](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5/blob/main/checkpoints/SANA_Video_2.5_fewstep.safetensors) | Few-step model distilled from the base model, BF16 (8 or 4 steps, no CFG) |
 
 Optimizer and scheduler states are not included.
+
+The few-step model and the MiniMax-H3 audio VAE are subject to the
+[MiniMax H3 Community License](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE).
 
 ## Code layout
 
@@ -64,16 +67,10 @@ bash environment_setup.sh sana
 conda activate sana
 ```
 
-Download the Diffusers-format LTX-2.5 video VAE (the same weights as the LTX 2.3 VAE), or update `vae.vae_pretrained` in the
-config to point to an existing copy:
-
-```bash
-hf download Efficient-Large-Model/LTX-2.3-Diffusers --include "vae/*" \
-  --local-dir output/pretrained_models/LTX-2.3-Diffusers
-```
-
-Qwen3-VL-4B-Instruct and the audio VAE are downloaded from Hugging Face on first
-use.
+The model weights, the Qwen3-VL-4B-Instruct text encoder, the LTX-2.5 video VAE (Diffusers format, the same
+weights as the LTX 2.3 VAE) and the audio VAE are downloaded from Hugging Face on first use. To use local copies,
+point `model.load_from`, `model.fewstep_load_from`, `model.text_encoder`, `vae.vae_pretrained` or `model.audio_vae`
+in the config to them.
 
 ## Prompt format
 

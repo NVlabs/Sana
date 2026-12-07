@@ -376,10 +376,26 @@ class SanaVideo25Model(nn.Module):
         return delta, mlp, a
 
 
+def _fetch_repo_config(path: str) -> None:
+    """Fetch the ``config.json`` of the Hub repo that ``path`` (``hf://<owner>/<repo>/...``) points to, if it has one.
+
+    The Hub counts model downloads by requests for this file.
+    """
+    try:
+        from huggingface_hub import hf_hub_download
+
+        owner, repo = path[len("hf://") :].split("/")[:2]
+        hf_hub_download(f"{owner}/{repo}", "config.json")
+    except Exception:  # the file is optional; never fail weight loading because of it
+        pass
+
+
 def load_weights(path: str) -> dict:
     """Load a state dict from a local or ``hf://`` ``.safetensors`` / ``.pth`` file."""
     from sana.tools import hf_download_or_fpath
 
+    if isinstance(path, str) and path.startswith("hf://"):
+        _fetch_repo_config(path)
     path = hf_download_or_fpath(path)
     if path.endswith(".safetensors"):
         from safetensors.torch import load_file

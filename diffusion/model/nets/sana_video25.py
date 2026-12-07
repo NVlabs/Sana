@@ -466,16 +466,19 @@ def merge_lora(model: nn.Module) -> None:
             setattr(parent, name.rsplit(".", 1)[-1], module.base)
 
 
-
 # ----------------------------------------------------------------------------- few-step model
+
 
 def enable_fewstep(model: SanaVideo25Model) -> None:
     """Add the time-gap embeddings of the few-step model: each timestep embedding gets a copy that embeds
     ``sigma - target_sigma``, with a zero output layer, so the model is unchanged until its weights are loaded."""
     if getattr(model.video, "delta_embedder", None) is not None:
         return
-    pairs = ((model.video, "t_embedder", "delta_embedder"), (model.audio, "t_embedder", "t_delta_embedder"),
-             (model.audio, "video_t_embedder", "video_t_delta_embedder"))
+    pairs = (
+        (model.video, "t_embedder", "delta_embedder"),
+        (model.audio, "t_embedder", "t_delta_embedder"),
+        (model.audio, "video_t_embedder", "video_t_delta_embedder"),
+    )
     for owner, source, name in pairs:
         embedder = copy.deepcopy(getattr(owner, source))
         last = embedder.mlp[2] if hasattr(embedder, "mlp") else embedder[2]

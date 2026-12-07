@@ -255,10 +255,14 @@ image[0].save("sana.png")
 |--------|--------------------|-------------|------------|----------------|-----------|------------|
 | Wan-2.1-14B | 720p | 1897 | 14 | 83.73 | 85.77 | 75.58 |
 | Wan-2.1-1.3B | 720p | 400 | 1.3 | 83.38 | 85.67 | 74.22 |
-| **SANA-Video-2B** | 720p | **36** | **2** | 84.05 | 84.63 | **81.73** |
-| **[SANA-Video 2.0 5B](https://arxiv.org/abs/2607.21553)** | 480×832×81 | **13.2** | 5 | **84.30** | **85.61** | 79.05 |
+| **SANA-Video-2B** | 720p | **36** | **2** | 84.05 | 84.63 | 81.73 |
+| **[SANA-Video 2.0 5B](https://arxiv.org/abs/2607.21553)** | 480×832×81 | **13.2** | 5 | 84.30 | 85.61 | 79.05 |
+| **[SANA-Video 2.5 16B](https://arxiv.org/abs/2611.37711)** | 768×1344×121, 40 steps | 42.2 | 16 | **85.50** | 86.43 | **81.79** |
+| **[SANA-Video 2.5 16B](https://arxiv.org/abs/2611.37711)** | 768×1344×121, 8 steps | 5.0 | 16 | 85.39 | **86.73** | 80.03 |
+| **[SANA-Video 2.5 16B](https://arxiv.org/abs/2611.37711)** | 768×1344×121, 4 steps | 2.9 | 16 | 85.19 | 86.40 | 80.37 |
 
 SANA-Video 2.0 results follow the paper's 40-step, single-H100 VBench protocol. At 736×1280×81, its end-to-end latency is 30.9 seconds on one H100.
+SANA-Video 2.5 results are from its paper (VBench on 946 prompts with five seeds); its latency is for a 5-second clip with audio on one GB200.
 
 # 💪To-Do List
 

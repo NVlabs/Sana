@@ -257,14 +257,29 @@ image[0].save("sana.png")
 |--------|--------------------|-------------|------------|----------------|-----------|------------|
 | Wan-2.1-14B | 720p | 1897 | 14 | 83.73 | 85.77 | 75.58 |
 | Wan-2.1-1.3B | 720p | 400 | 1.3 | 83.38 | 85.67 | 74.22 |
-| **SANA-Video-2B** | 720p | **36** | **2** | 84.05 | 84.63 | 81.73 |
-| **[SANA-Video 2.0 5B](https://arxiv.org/abs/2607.21553)** | 480×832×81 | **13.2** | 5 | 84.30 | 85.61 | 79.05 |
-| **[SANA-Video 2.5 16B](https://arxiv.org/abs/2611.37711)** | 768×1344×121, 40 steps | 42.2 | 16 | **85.50** | 86.43 | **81.79** |
-| **[SANA-Video 2.5 16B](https://arxiv.org/abs/2611.37711)** | 768×1344×121, 8 steps | 5.0 | 16 | 85.39 | **86.73** | 80.03 |
-| **[SANA-Video 2.5 16B](https://arxiv.org/abs/2611.37711)** | 768×1344×121, 4 steps | 2.9 | 16 | 85.19 | 86.40 | 80.37 |
+| **SANA-Video-2B** | 720p | **36** | **2** | 84.05 | 84.63 | **81.73** |
+| **[SANA-Video 2.0 5B](https://arxiv.org/abs/2607.21553)** | 480×832×81 | **13.2** | 5 | **84.30** | **85.61** | 79.05 |
 
 SANA-Video 2.0 results follow the paper's 40-step, single-H100 VBench protocol. At 736×1280×81, its end-to-end latency is 30.9 seconds on one H100.
-SANA-Video 2.5 results are from its paper (VBench on 946 prompts with five seeds); its latency is for a 5-second clip with audio on one GB200.
+
+### Audio-Video Generation (SANA-Video 2.5)
+
+Latency is for one 5-second clip on one GB200. VBench uses its 946 prompts with five seeds. Audio–video models run at
+1344×768, SANA-Video 2.0 at 1280×704, Wan2.2 at 1280×720 and HunyuanVideo-1.5 at 848×480. Bold: best few-step result.
+
+| Models | Params (B) | Audio | Steps | Latency (s) ↓ | VBench Total ↑ | Quality ↑ | Semantic ↑ |
+|--------|------------|-------|-------|---------------|----------------|-----------|------------|
+| SANA-Video 2.0 | 5 | ❌ | 50 | 21.0 | 85.29 | 86.98 | 78.51 |
+| **[SANA-Video 2.5](https://arxiv.org/abs/2611.37711)** | 16 | ✅ | 40 | 42.2 | 85.50 | 86.43 | 81.79 |
+| H3-Turbo (LightX2V) | 33 | ✅ | 5 | 20.0 | 85.07 | 86.01 | **81.33** |
+| FastH3 (FastVideo) | 33 | ✅ | 4 | 17.7 | 85.09 | 86.59 | 79.13 |
+| Wan2.2-A14B + Lightning | 27 | ❌ | 4 | 27.4 | 82.35 | 83.87 | 76.27 |
+| HunyuanVideo-1.5 4-step | 8.3 | ❌ | 4 | 17.4 | 81.11 | 83.97 | 69.66 |
+| LTX-2.5 distilled | 22 | ✅ | 8 | 5.3 | 83.37 | 84.79 | 77.69 |
+| **[SANA-Video 2.5](https://arxiv.org/abs/2611.37711)** | 16 | ✅ | 8 | 5.0 | **85.39** | **86.73** | 80.03 |
+| **[SANA-Video 2.5](https://arxiv.org/abs/2611.37711)** | 16 | ✅ | 4 | **2.9** | 85.19 | 86.40 | 80.37 |
+
+See the [paper](https://arxiv.org/abs/2611.37711) for HPSv3, VideoReward and the audio metrics.
 
 # 💪To-Do List
 

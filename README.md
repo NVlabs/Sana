@@ -31,6 +31,12 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/NVlabs/Sana/tree/robot">
+    <img src="asset/robot-branch-banner.svg" width="100%" alt="Open the SANA-Robot world action model branch"/>
+  </a>
+</p>
+
 <h4 align="center">ICLR 2025 Oral | ICML 2025 | ICCV 2025 Highlight | ICLR 2026 Oral </h4>
 
 **SANA** is an efficiency-oriented codebase for high-resolution image and video generation, providing complete training and inference pipelines. This repository contains code for [SANA](https://nvlabs.github.io/Sana/), [SANA-1.5](https://nvlabs.github.io/Sana/Sana-1.5/), [SANA-Sprint](https://nvlabs.github.io/Sana/Sprint/), [SANA-Video](https://nvlabs.github.io/Sana/Video/), [SANA-Video 2.0](https://nvlabs.github.io/Sana/Video2/), [SANA-Video 2.5](https://nvlabs.github.io/Sana/Video25/), [SANA-WM](https://nvlabs.github.io/Sana/WM/), [SANA-Streaming](https://nvlabs.github.io/Sana/Streaming/), [SANA-Robot](https://nvlabs.github.io/Sana/Robot/), and [Sol-RL](https://nvlabs.github.io/Sana/Sol-RL/). More details can be found in our [📚 documentation](https://nvlabs.github.io/Sana/docs/).
@@ -142,7 +148,7 @@ We introduce **SANA**, a series of efficient diffusion models for high-resolutio
 **In summary**, SANA is a fully open-source framework integrating **efficient training, fast inference, and flexible deployment** for both image and video generation. Deployable on laptop GPUs with **< 8GB VRAM** via 4-bit quantization.
 
 <p align="center">
-  <img src="asset/all.png" width="90%" alt="SANA Series overview: efficient image, video, world models, and post-training"/>
+  <img src="asset/all.png" width="90%" alt="SANA Series overview: efficient image, video, audio-video, world models, world action models, and post-training"/>
 </p>
 
 ## Quick Start

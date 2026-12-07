@@ -295,23 +295,11 @@ We will try our best to achieve
 
 ## 🤗 Acknowledgements
 
-Thanks to the following open-sourced projects:
+**Thanks to the following open-sourced codebases for their wonderful work!**
 
-**Thanks to the following open-sourced codebase for their wonderful work and codebase!**
-
-- [PixArt-α](https://github.com/PixArt-alpha/PixArt-alpha)
-- [PixArt-Σ](https://github.com/PixArt-alpha/PixArt-sigma)
-- [diffusers](https://github.com/huggingface/diffusers)
-- [Efficient-ViT](https://github.com/mit-han-lab/efficientvit)
-- [ComfyUI_ExtraModels](https://github.com/city96/ComfyUI_ExtraModels)
-- [SVDQuant and Nunchaku](https://github.com/nunchux-ai/nunchaku)
-- [Open-Sora](https://github.com/hpcaitech/Open-Sora)
-- [Wan](https://github.com/Wan-Video/Wan2.1)
-- [LTX-2](https://github.com/Lightricks/LTX-2)
-- [MiniMax-H3](https://github.com/MiniMax-AI/MiniMax-H3)
-- [LongLive](https://github.com/NVlabs/LongLive)
-- [Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl)
-- [Sol-Engine](https://github.com/NVlabs/Sana/tree/sol-engine)
+[PixArt-α](https://github.com/PixArt-alpha/PixArt-alpha) · [PixArt-Σ](https://github.com/PixArt-alpha/PixArt-sigma) · [diffusers](https://github.com/huggingface/diffusers) · [Efficient-ViT](https://github.com/mit-han-lab/efficientvit) · [ComfyUI_ExtraModels](https://github.com/city96/ComfyUI_ExtraModels) ·
+[SVDQuant and Nunchaku](https://github.com/nunchux-ai/nunchaku) · [Open-Sora](https://github.com/hpcaitech/Open-Sora) · [Wan](https://github.com/Wan-Video/Wan2.1) · [LTX-2](https://github.com/Lightricks/LTX-2) · [MiniMax-H3](https://github.com/MiniMax-AI/MiniMax-H3) ·
+[LongLive](https://github.com/NVlabs/LongLive) · [Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl) · [Sol-Engine](https://github.com/NVlabs/Sana/tree/sol-engine)
 
 Thanks [Paper2Video](https://showlab.github.io/Paper2Video/) for generating Jeason presenting SANA😊. Refer to [Paper2Video](https://showlab.github.io/Paper2Video/) for more details.
 

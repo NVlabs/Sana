@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">
-<a href="https://nvlabs.github.io/Sana/docs/"><b>📚 Docs</b></a> | <a href="https://nvlabs.github.io/Sana/"><b>SANA</b></a> | <a href="https://nvlabs.github.io/Sana/Sana-1.5/"><b>SANA-1.5</b></a> | <a href="https://nvlabs.github.io/Sana/Sprint/"><b>SANA-Sprint</b></a> | <a href="https://nvlabs.github.io/Sana/Video/"><b>SANA-Video</b></a> | <a href="https://nvlabs.github.io/Sana/Video2/"><b>SANA-Video 2.0</b></a> | <a href="https://nvlabs.github.io/Sana/WM/"><b>SANA-WM</b></a> | <a href="https://nvlabs.github.io/Sana/Streaming/"><b>SANA-Streaming</b></a> | <a href="https://nvlabs.github.io/Sana/Robot/"><b>SANA-Robot</b></a> | <a href="https://nvlabs.github.io/Sana/Sol-RL/"><b>Sol-RL</b></a>
+<a href="https://nvlabs.github.io/Sana/docs/"><b>📚 Docs</b></a> | <a href="https://nvlabs.github.io/Sana/"><b>SANA</b></a> | <a href="https://nvlabs.github.io/Sana/Sana-1.5/"><b>SANA-1.5</b></a> | <a href="https://nvlabs.github.io/Sana/Sprint/"><b>SANA-Sprint</b></a> | <a href="https://nvlabs.github.io/Sana/Video/"><b>SANA-Video</b></a> | <a href="https://nvlabs.github.io/Sana/Video2/"><b>SANA-Video 2.0</b></a> | <a href="https://nvlabs.github.io/Sana/Video25/"><b>SANA-Video 2.5</b></a> | <a href="https://nvlabs.github.io/Sana/WM/"><b>SANA-WM</b></a> | <a href="https://nvlabs.github.io/Sana/Streaming/"><b>SANA-Streaming</b></a> | <a href="https://nvlabs.github.io/Sana/Robot/"><b>SANA-Robot</b></a> | <a href="https://nvlabs.github.io/Sana/Sol-RL/"><b>Sol-RL</b></a>
 
 <a href="https://nv-sana.mit.edu/"><b>Demo</b></a> | <a href="https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo"><b>🎬 SANA-Video 2.0 Demo</b></a> | <a href="https://huggingface.co/collections/Efficient-Large-Model/sana"><b>🤗 HuggingFace</b></a> | <a href="https://github.com/lawrence-cj/ComfyUI_ExtraModels"><b>ComfyUI</b></a> | <a href="https://github.com/sgl-project/sglang"><b>SGLang</b></a> | <a href="https://github.com/nvidia-cosmos/cosmos-rl/blob/main/examples/sana.md"><b>Cosmos-RL</b></a>
 
@@ -31,9 +31,15 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/NVlabs/Sana/tree/robot">
+    <img src="asset/robot-branch-banner.svg" width="100%" alt="Open the SANA-Robot world action model branch"/>
+  </a>
+</p>
+
 <h4 align="center">ICLR 2025 Oral | ICML 2025 | ICCV 2025 Highlight | ICLR 2026 Oral </h4>
 
-**SANA** is an efficiency-oriented codebase for high-resolution image and video generation, providing complete training and inference pipelines. This repository contains code for [SANA](https://nvlabs.github.io/Sana/), [SANA-1.5](https://nvlabs.github.io/Sana/Sana-1.5/), [SANA-Sprint](https://nvlabs.github.io/Sana/Sprint/), [SANA-Video](https://nvlabs.github.io/Sana/Video/), [SANA-Video 2.0](https://nvlabs.github.io/Sana/Video2/), [SANA-WM](https://nvlabs.github.io/Sana/WM/), [SANA-Streaming](https://nvlabs.github.io/Sana/Streaming/), [SANA-Robot](https://nvlabs.github.io/Sana/Robot/), and [Sol-RL](https://nvlabs.github.io/Sana/Sol-RL/). More details can be found in our [📚 documentation](https://nvlabs.github.io/Sana/docs/).
+**SANA** is an efficiency-oriented codebase for high-resolution image and video generation, providing complete training and inference pipelines. This repository contains code for [SANA](https://nvlabs.github.io/Sana/), [SANA-1.5](https://nvlabs.github.io/Sana/Sana-1.5/), [SANA-Sprint](https://nvlabs.github.io/Sana/Sprint/), [SANA-Video](https://nvlabs.github.io/Sana/Video/), [SANA-Video 2.0](https://nvlabs.github.io/Sana/Video2/), [SANA-Video 2.5](https://nvlabs.github.io/Sana/Video25/), [SANA-WM](https://nvlabs.github.io/Sana/WM/), [SANA-Streaming](https://nvlabs.github.io/Sana/Streaming/), [SANA-Robot](https://nvlabs.github.io/Sana/Robot/), and [Sol-RL](https://nvlabs.github.io/Sana/Sol-RL/). More details can be found in our [📚 documentation](https://nvlabs.github.io/Sana/docs/).
 
 Join our [Discord](https://discord.gg/rde6eaE5Ta) to engage in discussions with the community! If you have any questions, run into issues, or are interested in contributing, don't hesitate to reach out!
 
@@ -43,6 +49,7 @@ Join our [Discord](https://discord.gg/rde6eaE5Ta) to engage in discussions with 
 
 ## News
 
+- 🔥 [2026/12] 🔊 **SANA-Video 2.5** is released with training and inference code, the base model and a 4/8-step model! It generates 768p video with synchronized stereo audio from text. See [Project](https://nvlabs.github.io/Sana/Video25/) | [Paper](https://arxiv.org/abs/2611.37711) | [Doc](https://nvlabs.github.io/Sana/docs/sana_video25/) | [Model Zoo](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video-25) | [Weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
 - 🔥 [2026/11] 🤖 **SANA-Robot: 4.5B World Action Model with Hybrid Memory** is released! Keeps a minute-level memory and runs in real time on edge devices. Finetuning and inference code and checkpoints are available. See [Project](https://nvlabs.github.io/Sana/Robot/) | [Code](https://github.com/NVlabs/Sana/tree/robot) | [Models](https://huggingface.co/collections/Efficient-Large-Model/sana-robot).
 - 🔥 [2026/10] 🎮 **StreamRender-H3** is released! A code-driven streaming render runtime connecting a controllable Three.js game engine to a multi-GPU H3 streaming renderer with browser video feedback. See [Project](https://nvlabs.github.io/Sana/Sol-Engine/StreamRender-H3/) | [Code](https://github.com/NVlabs/Sana/tree/sol-engine/models/streamrender_h3).
 - 🔥 [2026/10] ⚡ **Sol-H3** brings MiniMax-H3 to a single RTX 5090 or DGX Spark, now also in ComfyUI: one 1344×768 clip with audio in **35.5 s** on one RTX 5090 (989.0 s for the original 50-step model). See [Project](https://nvlabs.github.io/Sana/Sol-H3/) | [Code](https://github.com/NVlabs/Sana/tree/sol-engine/models/minimax_h3).
@@ -59,16 +66,16 @@ Join our [Discord](https://discord.gg/rde6eaE5Ta) to engage in discussions with 
 - 🔥 [2026/03] 💪 **Post Training Infra: SANA × Cosmos-RL** — We partner with [Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl) to provide a complete RL infrastructure for SANA. You can now post-train (SFT/RL) SANA-Image and SANA-Video with state-of-the-art algorithms (e.g. Diffusion-NFT, Flow-GRPO), preset configs, reward services, and flexible datasets. See [SANA on Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl/blob/main/examples/sana.md) and our [Cosmos-RL integration doc](https://nvlabs.github.io/Sana/docs/sana_cosmos_rl/).
 - 🔥 [2026/02] 🚀 **SANA is now supported in [SGLang](https://github.com/sgl-project/sglang)!** High-performance serving with OpenAI-compatible API. [[Guidance]](https://nvlabs.github.io/Sana/docs/sglang/)
 - 🔥 [2026/01/26] **SANA-Video is accepted as Oral by ICLR-2026.** 🎉🎉🎉
-- 🔥 [2025/12/09] 🎬 [LongSANA](https://nvlabs.github.io/Sana/docs/longsana/): 27FPS real-time minute-length video generation model, training and inference code are all released. Thanks to [LongLive Team](https://github.com/NVlabs/LongLive). Refer to: [[Train]](https://nvlabs.github.io/Sana/docs/longsana/#how-to-train) | [[Test]](https://nvlabs.github.io/Sana/docs/longsana/#how-to-inference) | [[Weight]](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video)
-- 🔥 [2025/11/24] 🪶 [Blog](https://hanlab.mit.edu/blog/infinite-context-length-with-global-but-constant-attention-memory): how Causal Linear Attention unlocks infinite context for LLMs and long video generation.
-- 🔥 [2025/11/9] 🎬 [Introduction video](https://www.youtube.com/watch?v=ztdkfIMkdJ4) shows how Block Causal Linear Attention and Causal Mix-FFN work?
-- 🔥 [2025/11/6] 📺**SANA-Video** is merged into [diffusers](https://huggingface.co/docs/diffusers/main/en/api/pipelines/sana_video). [How to use](https://nvlabs.github.io/Sana/docs/sana_video/#1-how-to-use-sana-video-pipelines-in-diffusers).
-- 🔥 [2025/10/27] 📺**SANA-Video** is released. [[README]](https://nvlabs.github.io/Sana/docs/sana_video/) | [[Weights]](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video) support Text-to-Video, TextImage-to-Video.
-- 🔥 [2025/10/13] 📺**SANA-Video** is coming, 1). a 5s Linear DiT Video model, and 2). real-time minute-length video generation (with [LongLive](https://github.com/NVlabs/LongLive)). [[paper]](https://www.arxiv.org/pdf/2509.24695) | [[Page]](https://nvlabs.github.io/Sana/Video/)
 
 <details>
   <summary>Click to show all updates</summary>
 
+- ✅ [2025/12/09] 🎬 [LongSANA](https://nvlabs.github.io/Sana/docs/longsana/): 27FPS real-time minute-length video generation model, training and inference code are all released. Thanks to [LongLive Team](https://github.com/NVlabs/LongLive). Refer to: [[Train]](https://nvlabs.github.io/Sana/docs/longsana/#how-to-train) | [[Test]](https://nvlabs.github.io/Sana/docs/longsana/#how-to-inference) | [[Weight]](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video)
+- ✅ [2025/11/24] 🪶 [Blog](https://hanlab.mit.edu/blog/infinite-context-length-with-global-but-constant-attention-memory): how Causal Linear Attention unlocks infinite context for LLMs and long video generation.
+- ✅ [2025/11/9] 🎬 [Introduction video](https://www.youtube.com/watch?v=ztdkfIMkdJ4) shows how Block Causal Linear Attention and Causal Mix-FFN work?
+- ✅ [2025/11/6] 📺**SANA-Video** is merged into [diffusers](https://huggingface.co/docs/diffusers/main/en/api/pipelines/sana_video). [How to use](https://nvlabs.github.io/Sana/docs/sana_video/#1-how-to-use-sana-video-pipelines-in-diffusers).
+- ✅ [2025/10/27] 📺**SANA-Video** is released. [[README]](https://nvlabs.github.io/Sana/docs/sana_video/) | [[Weights]](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video) support Text-to-Video, TextImage-to-Video.
+- ✅ [2025/10/13] 📺**SANA-Video** is coming, 1). a 5s Linear DiT Video model, and 2). real-time minute-length video generation (with [LongLive](https://github.com/NVlabs/LongLive)). [[paper]](https://www.arxiv.org/pdf/2509.24695) | [[Page]](https://nvlabs.github.io/Sana/Video/)
 - ✅ [2025/8/20] We release a new DC-AE-Lite for faster inference and smaller memory. [[How to config]](https://github.com/NVlabs/Sana/blob/main/configs/sana_sprint_config/1024ms/SanaSprint_1600M_1024px_allqknorm_bf16_scm_ladd_dc_ae_lite.yaml#L52) | [[diffusers PR]](https://github.com/huggingface/diffusers/pull/12169) | [[Weight]](https://huggingface.co/mit-han-lab/dc-ae-lite-f32c32-sana-1.1-diffusers)
 - ✅ [2025/6/25] [SANA-Sprint](https://nvlabs.github.io/Sana/Sprint/) was accepted to ICCV'25 🏖️
 - ✅ [2025/6/4] SANA-Sprint [ComfyUI Node](https://github.com/lawrence-cj/ComfyUI_ExtraModels) is released [[Example]](docs/ComfyUI/SANA-Sprint.json).
@@ -118,6 +125,7 @@ We introduce **SANA**, a series of efficient diffusion models for high-resolutio
 - **[SANA-Sprint](https://nvlabs.github.io/Sana/Sprint/)**: One/few-step generation via sCM distillation, **0.1s per 1024px image** on H100.
 - **[SANA-Video/LongSANA](https://nvlabs.github.io/Sana/Video/)**: Efficient video generation with Block Linear Attention / with [LongLive](https://github.com/NVlabs/LongLive).
 - **[SANA-Video 2.0](https://nvlabs.github.io/Sana/Video2/)**: 5B and 14B text-to-video/text-image-to-video architectures with hybrid linear/softmax attention and Attention Residuals. Try the [5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo), or download the [50-step](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p) and [4-step preview](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p_4step) checkpoints; the 14B config and checkpoint are not included yet.
+- **[SANA-Video 2.5](https://nvlabs.github.io/Sana/Video25/)**: 16B text-to-video model with synchronized stereo audio at 768p, up to 15 seconds; the 4-step model generates a **5s clip in 2.9s** on one GB200.
 - **[Sol-RL](https://nvlabs.github.io/Sana/Sol-RL/)**: NVFP4 Rollout, BF16 Training RL achieves **4.64× faster convergence**.
 - **[SANA-WM](https://nvlabs.github.io/Sana/WM/)**: 2.6B parameter controllable world model, generating 720p, 1-minute video worlds with 6-DoF camera control.
 - **[SANA-Streaming](https://nvlabs.github.io/Sana/Streaming/)**: 2B real-time streaming video-to-video editing for 720p, minute-scale videos.
@@ -136,11 +144,13 @@ We introduce **SANA**, a series of efficient diffusion models for high-resolutio
 - **Controllable World Modeling**: Efficient long-context modeling and camera trajectory control for consistent world generation.
 - **Streaming Video Editing**: Real-time long-form video-to-video editing with stable temporal consistency.
 - **World Action Modeling with Hybrid Memory**: One model denoises future video and actions together, with a constant-cost memory of the whole episode.
+- **Parallel Audio Stream**: An audio transformer runs alongside the video backbone and exchanges information with it in every layer through AV Cross-Attention.
+- **Cross-Latent Distillation**: Few-step students learn from a stronger teacher in a different VAE latent space; a learned latent adapter with a Gauss–Newton pullback carries the teacher's update back to the student.
 
 **In summary**, SANA is a fully open-source framework integrating **efficient training, fast inference, and flexible deployment** for both image and video generation. Deployable on laptop GPUs with **< 8GB VRAM** via 4-bit quantization.
 
 <p align="center">
-  <img src="asset/all.png" width="90%" alt="SANA Series overview: efficient image, video, world models, and post-training"/>
+  <img src="asset/all.png" width="90%" alt="SANA Series overview: efficient image, video, audio-video, world models, world action models, and post-training"/>
 </p>
 
 ## Quick Start
@@ -150,32 +160,31 @@ git clone https://github.com/NVlabs/Sana.git
 cd Sana && ./environment_setup.sh sana
 ```
 
-### SANA-Video 2.0 5B release demo
+### SANA-Video 2.5 release demo
 
-Try your own prompt in the [SANA-Video 2.0 5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo), or reproduce this 50-step sample (seed 4, 193 frames at 24 FPS):
+A 10-second 768p clip with synchronized dialogue and kitchen sounds, generated in 8 steps by the
+[SANA-Video 2.5 few-step model](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) (seed 42). Click to play with sound:
 
 <p align="center">
-  <a href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video2/assets/release-demo/sana_video2_5b_720p_rooster.mp4">
-    <img src="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video2/assets/release-demo/sana_video2_5b_720p_rooster_poster.png" width="60%" alt="SANA-Video 2.0 5B release demo: a cartoon rooster holding a beer bottle in a floral vintage room"/>
+  <a href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/assets/release-demo/sana_video25_768p_kitchen.mp4">
+    <img src="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/assets/release-demo/sana_video25_768p_kitchen_poster.jpg" width="60%" alt="SANA-Video 2.5 release demo: a head chef tastes a sauce and a young cook answers in a busy restaurant kitchen"/>
   </a>
 </p>
 
 ```bash
-bash inference_video_scripts/inference_sana_video.sh \
-  --np 1 \
-  --config configs/sana_video2/SanaVideo2_5B_720p.yaml \
-  --model_path hf://Efficient-Large-Model/SANA-Video_2.0_5B_720p/checkpoints/SANA_Video_2.0_5B_720p.pth \
-  --txt_file=asset/samples/sana_video2_5b_720p_demo.txt \
-  --cfg_scale 8 \
-  --flow_shift 12 \
-  --step 50 \
-  --fps 24 \
-  --motion_score 20 \
-  --seed 4 \
-  --work_dir output/sana_video2_t2v_720p_demo
+python inference_video_scripts/inference_sana_video25.py \
+  --config configs/sana_video25/SanaVideo25_768p.yaml \
+  --txt_file asset/samples/sana_video25_demo_10s.txt \
+  --duration 10 \
+  --fewstep --steps 8 \
+  --seed 42
 ```
 
-The four-step preview command and more examples are in the [SANA-Video 2.0 guide](docs/sana_video2.md).
+The weights, text encoder and VAEs are downloaded on first use. More prompts, the 30-step base model and
+LoRA fine-tuning are in the [SANA-Video 2.5 guide](docs/sana_video25.md).
+
+SANA-Video 2.0: try the [5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo)
+or follow the [SANA-Video 2.0 guide](docs/sana_video2.md).
 
 ### Inference with 🧨 diffusers
 
@@ -217,6 +226,7 @@ image[0].save("sana.png")
 - [SANA-Sprint](https://nvlabs.github.io/Sana/docs/sana_sprint/)
 - [SANA-Video](https://nvlabs.github.io/Sana/docs/sana_video/)
 - [SANA-Video 2.0](https://nvlabs.github.io/Sana/docs/sana_video2/)
+- [SANA-Video 2.5](https://nvlabs.github.io/Sana/docs/sana_video25/)
 - [LongSANA](https://nvlabs.github.io/Sana/docs/longsana/)
 - [SANA-WM](https://nvlabs.github.io/Sana/docs/sana_wm/)
 - [SANA-Streaming](https://nvlabs.github.io/Sana/docs/sana_streaming/)
@@ -252,6 +262,25 @@ image[0].save("sana.png")
 
 SANA-Video 2.0 results follow the paper's 40-step, single-H100 VBench protocol. At 736×1280×81, its end-to-end latency is 30.9 seconds on one H100.
 
+### Audio-Video Generation (SANA-Video 2.5)
+
+Latency is for one 5-second clip on one GB200. VBench uses its 946 prompts with five seeds. Audio–video models run at
+1344×768, SANA-Video 2.0 at 1280×704, Wan2.2 at 1280×720 and HunyuanVideo-1.5 at 848×480. Bold: best few-step result.
+
+| Models | Params (B) | Audio | Steps | Latency (s) ↓ | VBench Total ↑ | Quality ↑ | Semantic ↑ |
+|--------|------------|-------|-------|---------------|----------------|-----------|------------|
+| SANA-Video 2.0 | 5 | ❌ | 50 | 21.0 | 85.29 | 86.98 | 78.51 |
+| **[SANA-Video 2.5](https://arxiv.org/abs/2611.37711)** | 16 | ✅ | 40 | 42.2 | 85.50 | 86.43 | 81.79 |
+| H3-Turbo (LightX2V) | 33 | ✅ | 5 | 20.0 | 85.07 | 86.01 | **81.33** |
+| FastH3 (FastVideo) | 33 | ✅ | 4 | 17.7 | 85.09 | 86.59 | 79.13 |
+| Wan2.2-A14B + Lightning | 27 | ❌ | 4 | 27.4 | 82.35 | 83.87 | 76.27 |
+| HunyuanVideo-1.5 4-step | 8.3 | ❌ | 4 | 17.4 | 81.11 | 83.97 | 69.66 |
+| LTX-2.5 distilled | 22 | ✅ | 8 | 5.3 | 83.37 | 84.79 | 77.69 |
+| **[SANA-Video 2.5](https://arxiv.org/abs/2611.37711)** | 16 | ✅ | 8 | 5.0 | **85.39** | **86.73** | 80.03 |
+| **[SANA-Video 2.5](https://arxiv.org/abs/2611.37711)** | 16 | ✅ | 4 | **2.9** | 85.19 | 86.40 | 80.37 |
+
+See the [paper](https://arxiv.org/abs/2611.37711) for HPSv3, VideoReward and the audio metrics.
+
 # 💪To-Do List
 
 We will try our best to achieve
@@ -281,26 +310,16 @@ We will try our best to achieve
 - [✅] SANA World Model
 - [✅] SANA-Streaming Video-to-Video Editing
 - [✅] SANA-Robot World Action Model
+- [✅] [SANA-Video 2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) Audio-Video Generation
 - [🚀] See you in the future
 
 ## 🤗 Acknowledgements
 
-Thanks to the following open-sourced projects:
+**Thanks to the following open-sourced codebases for their wonderful work!**
 
-**Thanks to the following open-sourced codebase for their wonderful work and codebase!**
-
-- [PixArt-α](https://github.com/PixArt-alpha/PixArt-alpha)
-- [PixArt-Σ](https://github.com/PixArt-alpha/PixArt-sigma)
-- [diffusers](https://github.com/huggingface/diffusers)
-- [Efficient-ViT](https://github.com/mit-han-lab/efficientvit)
-- [ComfyUI_ExtraModels](https://github.com/city96/ComfyUI_ExtraModels)
-- [SVDQuant and Nunchaku](https://github.com/nunchux-ai/nunchaku)
-- [Open-Sora](https://github.com/hpcaitech/Open-Sora)
-- [Wan](https://github.com/Wan-Video/Wan2.1)
-- [LTX-2](https://github.com/Lightricks/LTX-2)
-- [LongLive](https://github.com/NVlabs/LongLive)
-- [Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl)
-- [Sol-Engine](https://github.com/NVlabs/Sana/tree/sol-engine)
+[PixArt-α](https://github.com/PixArt-alpha/PixArt-alpha) · [PixArt-Σ](https://github.com/PixArt-alpha/PixArt-sigma) · [diffusers](https://github.com/huggingface/diffusers) · [Efficient-ViT](https://github.com/mit-han-lab/efficientvit) · [ComfyUI_ExtraModels](https://github.com/city96/ComfyUI_ExtraModels) ·
+[SVDQuant and Nunchaku](https://github.com/nunchux-ai/nunchaku) · [Open-Sora](https://github.com/hpcaitech/Open-Sora) · [Wan](https://github.com/Wan-Video/Wan2.1) · [LTX-2](https://github.com/Lightricks/LTX-2) · [MiniMax-H3](https://github.com/MiniMax-AI/MiniMax-H3) ·
+[LongLive](https://github.com/NVlabs/LongLive) · [Cosmos-RL](https://github.com/nvidia-cosmos/cosmos-rl) · [Sol-Engine](https://github.com/NVlabs/Sana/tree/sol-engine)
 
 Thanks [Paper2Video](https://showlab.github.io/Paper2Video/) for generating Jeason presenting SANA😊. Refer to [Paper2Video](https://showlab.github.io/Paper2Video/) for more details.
 
@@ -379,6 +398,16 @@ Thanks go to these wonderful contributors:
       archivePrefix={arXiv},
       primaryClass={cs.CV},
       url={https://arxiv.org/abs/2607.21553},
+}
+
+@misc{chen2026sanavideo25,
+      title={SANA-Video 2.5: Scaling Hybrid Linear Attention for Efficient Audio-Video Generation},
+      author={Junsong Chen and Shuchen Xue and Yitong Li and Jincheng Yu and Haopeng Li and Haozhe Liu and Jingyu Xin and Daquan Zhou and Ping Luo and Song Han and Enze Xie},
+      year={2026},
+      eprint={2611.37711},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2611.37711},
 }
 
 @misc{li2026fp4,

@@ -144,6 +144,8 @@ We introduce **SANA**, a series of efficient diffusion models for high-resolutio
 - **Controllable World Modeling**: Efficient long-context modeling and camera trajectory control for consistent world generation.
 - **Streaming Video Editing**: Real-time long-form video-to-video editing with stable temporal consistency.
 - **World Action Modeling with Hybrid Memory**: One model denoises future video and actions together, with a constant-cost memory of the whole episode.
+- **Parallel Audio Stream**: An audio transformer runs alongside the video backbone and exchanges information with it in every layer through AV Cross-Attention.
+- **Cross-Latent Distillation**: Few-step students learn from a stronger teacher in a different VAE latent space; a learned latent adapter with a Gauss–Newton pullback carries the teacher's update back to the student.
 
 **In summary**, SANA is a fully open-source framework integrating **efficient training, fast inference, and flexible deployment** for both image and video generation. Deployable on laptop GPUs with **< 8GB VRAM** via 4-bit quantization.
 

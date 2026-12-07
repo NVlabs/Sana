@@ -289,8 +289,7 @@ We will try our best to achieve
 - [✅] SANA World Model
 - [✅] SANA-Streaming Video-to-Video Editing
 - [✅] SANA-Robot World Action Model
-- [✅] SANA-Video 2.5: joint audio-video generation (training, inference, and model architecture)
-- [✅] [SANA-Video 2.5 weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) (base model and few-step model)
+- [✅] [SANA-Video 2.5](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) Audio-Video Generation
 - [🚀] See you in the future
 
 ## 🤗 Acknowledgements

@@ -158,32 +158,32 @@ git clone https://github.com/NVlabs/Sana.git
 cd Sana && ./environment_setup.sh sana
 ```
 
-### SANA-Video 2.0 5B release demo
+### SANA-Video 2.5 release demo
 
-Try your own prompt in the [SANA-Video 2.0 5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo), or reproduce this 50-step sample (seed 4, 193 frames at 24 FPS):
+A 10-second 768p clip with synchronized dialogue and kitchen sounds, generated in 8 steps by the
+[SANA-Video 2.5 few-step model](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5) (seed 42). Click to play with sound:
 
 <p align="center">
-  <a href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video2/assets/release-demo/sana_video2_5b_720p_rooster.mp4">
-    <img src="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video2/assets/release-demo/sana_video2_5b_720p_rooster_poster.png" width="60%" alt="SANA-Video 2.0 5B release demo: a cartoon rooster holding a beer bottle in a floral vintage room"/>
+  <a href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/assets/release-demo/sana_video25_768p_kitchen.mp4">
+    <img src="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video25/assets/release-demo/sana_video25_768p_kitchen_poster.jpg" width="60%" alt="SANA-Video 2.5 release demo: a head chef tastes a sauce and a young cook answers in a busy restaurant kitchen"/>
   </a>
 </p>
 
 ```bash
-bash inference_video_scripts/inference_sana_video.sh \
-  --np 1 \
-  --config configs/sana_video2/SanaVideo2_5B_720p.yaml \
-  --model_path hf://Efficient-Large-Model/SANA-Video_2.0_5B_720p/checkpoints/SANA_Video_2.0_5B_720p.pth \
-  --txt_file=asset/samples/sana_video2_5b_720p_demo.txt \
-  --cfg_scale 8 \
-  --flow_shift 12 \
-  --step 50 \
-  --fps 24 \
-  --motion_score 20 \
-  --seed 4 \
-  --work_dir output/sana_video2_t2v_720p_demo
+python inference_video_scripts/inference_sana_video25.py \
+  --config configs/sana_video25/SanaVideo25_768p.yaml \
+  --txt_file asset/samples/sana_video25_demo_10s.txt \
+  --duration 10 \
+  --fewstep --steps 8 \
+  --seed 42
 ```
 
-The four-step preview command and more examples are in the [SANA-Video 2.0 guide](docs/sana_video2.md).
+The weights, text encoder and VAEs are downloaded on first use. More prompts, the 30-step base model and
+LoRA fine-tuning are in the [SANA-Video 2.5 guide](docs/sana_video25.md).
+
+SANA-Video 2.0: try the [5B 720p 4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo),
+watch the [5B release demo](https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Video2/assets/release-demo/sana_video2_5b_720p_rooster.mp4),
+or follow the [SANA-Video 2.0 guide](docs/sana_video2.md).
 
 ### Inference with 🧨 diffusers
 

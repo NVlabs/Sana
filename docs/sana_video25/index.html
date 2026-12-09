@@ -872,6 +872,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#online-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Online demo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#inference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1764,6 +1775,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#online-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Online demo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#inference" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1889,8 +1911,8 @@ This release includes the model architecture, inference code with an optional
 prompt rewriter, a LoRA fine-tuning recipe, the 768p checkpoint, and a few-step
 model that samples in 8 or 4 steps without guidance.</p>
 <blockquote>
-<p><strong>Release status:</strong> Read the <a href="https://arxiv.org/abs/2611.37711">paper</a>, explore the <a href="https://nvlabs.github.io/Sana/Video25/">project page</a>,
-or download the <a href="https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5">base model and few-step model</a>.
+<p><strong>Release status:</strong> Try the <a href="https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5">online demo</a>, read the <a href="https://arxiv.org/abs/2611.37711">paper</a>,
+explore the <a href="https://nvlabs.github.io/Sana/Video25/">project page</a>, or download the <a href="https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5">base model and few-step model</a>.
 It generates 5 to 15 seconds of 1344×768 video at 24 FPS with 32 kHz stereo audio.</p>
 </blockquote>
 <h2 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">&para;</a></h2>
@@ -2009,6 +2031,23 @@ in the config to them.</p>
 <li><code>overall_soundscape</code>: ambient and physical sounds. <code>N/A</code> requests silence.</li>
 <li><code>non_diegetic_music</code>: background score. <code>N/A</code> requests no score.</li>
 </ul>
+<h2 id="online-demo">Online demo<a class="headerlink" href="#online-demo" title="Permanent link">&para;</a></h2>
+<p>The <a href="https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5">SANA-Video 2.5 Space</a> runs the few-step model. Type an idea and the
+prompt rewriter turns it into the three-section script, or write the script
+yourself. Clips are 5 to 15 seconds, landscape or portrait. The same endpoint works
+from Python:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">gradio_client</span><span class="w"> </span><span class="kn">import</span> <span class="n">Client</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">video</span><span class="p">,</span> <span class="n">script</span><span class="p">,</span> <span class="n">meta</span><span class="p">,</span> <span class="n">audio</span><span class="p">,</span> <span class="n">first_frame</span> <span class="o">=</span> <span class="n">Client</span><span class="p">(</span><span class="s2">"Efficient-Large-Model/SANA-Video-2.5"</span><span class="p">)</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="s2">"A kitten watches rain on a window and meows at a raindrop."</span><span class="p">,</span>  <span class="c1"># idea or script</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="mi">5</span><span class="p">,</span>  <span class="c1"># duration in seconds: 5, 10 or 15</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="mi">8</span><span class="p">,</span>  <span class="c1"># steps: 8 or 4</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="mi">0</span><span class="p">,</span>  <span class="c1"># seed (-1 for random)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="kc">True</span><span class="p">,</span>  <span class="c1"># rewrite the idea into a script</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="s2">"landscape"</span><span class="p">,</span>  <span class="c1"># or "portrait"</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">api_name</span><span class="o">=</span><span class="s2">"/generate"</span><span class="p">,</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="p">)</span>
+</code></pre></div>
 <h2 id="inference">Inference<a class="headerlink" href="#inference" title="Permanent link">&para;</a></h2>
 <p>By default (<code>--prompt_mode rewrite</code>), a Qwen LLM first expands each prompt into
 this format. Prompts that are already structured are kept as written.
@@ -2036,24 +2075,24 @@ section.</p>
 </tbody>
 </table>
 <p>Any other Qwen instruct model can be given by its Hugging Face ID.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Rewrite with the small rewriter (default)</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span>--prompt<span class="w"> </span><span class="s2">"A street drummer plays a fast rhythm on plastic buckets at a busy crosswalk"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>--duration<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span>--seed<span class="w"> </span><span class="m">42</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="c1"># Rewrite with the large rewriter</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="w">  </span>--txt_file<span class="w"> </span>asset/samples/sana_video25_demo.txt<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="w">  </span>--rewriter<span class="w"> </span>large
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="c1"># Fast: use the prompts as given</span>
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="w">  </span>--txt_file<span class="w"> </span>asset/samples/sana_video25_demo.txt<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a><span class="w">  </span>--prompt_mode<span class="w"> </span>fast
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Rewrite with the small rewriter (default)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span>--prompt<span class="w"> </span><span class="s2">"A street drummer plays a fast rhythm on plastic buckets at a busy crosswalk"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>--duration<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span>--seed<span class="w"> </span><span class="m">42</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1"># Rewrite with the large rewriter</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span>--txt_file<span class="w"> </span>asset/samples/sana_video25_demo.txt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span>--rewriter<span class="w"> </span>large
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="c1"># Fast: use the prompts as given</span>
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a><span class="w">  </span>--txt_file<span class="w"> </span>asset/samples/sana_video25_demo.txt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a><span class="w">  </span>--prompt_mode<span class="w"> </span>fast
 </code></pre></div>
 <p>Each line of a prompt file is one prompt, plain or structured. The sample files
 were tested with the default seed:</p>
@@ -2169,10 +2208,10 @@ the peak GPU memory is that of the transformer. Measured at 1344×768 on one GPU
 <p><code>--fewstep</code> loads the few-step model (<code>model.fewstep_load_from</code>), which was
 distilled from the base model, and samples in 8 steps, or 4 with <code>--steps 4</code>,
 without classifier-free guidance:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span>--txt_file<span class="w"> </span>asset/samples/sana_video25_demo.txt<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span>--fewstep<span class="w"> </span>--steps<span class="w"> </span><span class="m">8</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>python<span class="w"> </span>inference_video_scripts/inference_sana_video25.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span>--config<span class="w"> </span>configs/sana_video25/SanaVideo25_768p.yaml<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>--txt_file<span class="w"> </span>asset/samples/sana_video25_demo.txt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span>--fewstep<span class="w"> </span>--steps<span class="w"> </span><span class="m">8</span>
 </code></pre></div>
 <table>
 <thead>
@@ -2208,20 +2247,20 @@ sharded with FSDP. Video, audio and text are encoded online.</p>
 <p>The dataset is a JSON Lines manifest. Each line points to an MP4 with an audio
 track (paths are relative to the manifest) and gives its prompt as a string or
 as the three sections:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span><span class="nt">"video"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0000.mp4"</span><span class="p">,</span><span class="w"> </span><span class="nt">"prompt"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"integrated_multimodal_description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"overall_soundscape"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"non_diegetic_music"</span><span class="p">:</span><span class="w"> </span><span class="s2">"N/A"</span><span class="p">}}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span><span class="nt">"video"</span><span class="p">:</span><span class="w"> </span><span class="s2">"0000.mp4"</span><span class="p">,</span><span class="w"> </span><span class="nt">"prompt"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"integrated_multimodal_description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"overall_soundscape"</span><span class="p">:</span><span class="w"> </span><span class="s2">"..."</span><span class="p">,</span><span class="w"> </span><span class="nt">"non_diegetic_music"</span><span class="p">:</span><span class="w"> </span><span class="s2">"N/A"</span><span class="p">}}</span>
 </code></pre></div>
 <p>Clips are resized to cover <code>data.height</code> × <code>data.width</code>, center-cropped, and
 sampled at <code>data.fps</code> for <code>data.duration</code> seconds. The audio is resampled to
 32 kHz stereo and aligned to the first video frame.</p>
 <p>To check the pipeline, download eight short toy clips (a bouncing ball whose tone follows its height, with a
 click at every bounce; about 1 MB in total). Only this folder of the assets repository is downloaded:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>hf<span class="w"> </span>download<span class="w"> </span>Efficient-Large-Model/Sana-assets<span class="w"> </span>--repo-type<span class="w"> </span>dataset<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span>--include<span class="w"> </span><span class="s2">"Video25/av_toy_data/*"</span><span class="w"> </span>--local-dir<span class="w"> </span>data
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>hf<span class="w"> </span>download<span class="w"> </span>Efficient-Large-Model/Sana-assets<span class="w"> </span>--repo-type<span class="w"> </span>dataset<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>--include<span class="w"> </span><span class="s2">"Video25/av_toy_data/*"</span><span class="w"> </span>--local-dir<span class="w"> </span>data
 </code></pre></div>
 <p>This writes <code>data/Video25/av_toy_data/metadata.jsonl</code>, the default <code>data.manifest</code>.</p>
 <h3 id="run">Run<a class="headerlink" href="#run" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>torchrun<span class="w"> </span>--nproc_per_node<span class="o">=</span><span class="m">8</span><span class="w"> </span>train_video_scripts/train_sana_video25.py<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>--config_path<span class="o">=</span>configs/sana_video25/SanaVideo25_768p.yaml
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>torchrun<span class="w"> </span>--nproc_per_node<span class="o">=</span><span class="m">8</span><span class="w"> </span>train_video_scripts/train_sana_video25.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span>--config_path<span class="o">=</span>configs/sana_video25/SanaVideo25_768p.yaml
 </code></pre></div>
 <p>With the default 1344×768, 5-second setting, training uses about 64 GB of
 memory per GPU on 8 GPUs. LoRA weights are saved to
@@ -2232,15 +2271,15 @@ adding <code>--lora_path</code> to the inference command.</p>
 is copied from Hugging Face Diffusers (Apache-2.0). The audio VAE weights are
 distributed by MiniMax under their own model license.</p>
 <h2 id="citation">Citation<a class="headerlink" href="#citation" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nc">@misc</span><span class="p">{</span><span class="nl">chen2026sanavideo25</span><span class="p">,</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">      </span><span class="na">title</span><span class="p">=</span><span class="s">{SANA-Video 2.5: Scaling Hybrid Linear Attention for Efficient Audio-Video Generation}</span><span class="p">,</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">      </span><span class="na">author</span><span class="p">=</span><span class="s">{Junsong Chen and Shuchen Xue and Yitong Li and Jincheng Yu and Haopeng Li and Haozhe Liu and Jingyu Xin and Daquan Zhou and Ping Luo and Song Han and Enze Xie}</span><span class="p">,</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">      </span><span class="na">year</span><span class="p">=</span><span class="s">{2026}</span><span class="p">,</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">      </span><span class="na">eprint</span><span class="p">=</span><span class="s">{2611.37711}</span><span class="p">,</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">      </span><span class="na">archivePrefix</span><span class="p">=</span><span class="s">{arXiv}</span><span class="p">,</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">      </span><span class="na">primaryClass</span><span class="p">=</span><span class="s">{cs.CV}</span><span class="p">,</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">      </span><span class="na">url</span><span class="p">=</span><span class="s">{https://arxiv.org/abs/2611.37711}</span><span class="p">,</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nc">@misc</span><span class="p">{</span><span class="nl">chen2026sanavideo25</span><span class="p">,</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">      </span><span class="na">title</span><span class="p">=</span><span class="s">{SANA-Video 2.5: Scaling Hybrid Linear Attention for Efficient Audio-Video Generation}</span><span class="p">,</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">      </span><span class="na">author</span><span class="p">=</span><span class="s">{Junsong Chen and Shuchen Xue and Yitong Li and Jincheng Yu and Haopeng Li and Haozhe Liu and Jingyu Xin and Daquan Zhou and Ping Luo and Song Han and Enze Xie}</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">      </span><span class="na">year</span><span class="p">=</span><span class="s">{2026}</span><span class="p">,</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">      </span><span class="na">eprint</span><span class="p">=</span><span class="s">{2611.37711}</span><span class="p">,</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">      </span><span class="na">archivePrefix</span><span class="p">=</span><span class="s">{arXiv}</span><span class="p">,</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">      </span><span class="na">primaryClass</span><span class="p">=</span><span class="s">{cs.CV}</span><span class="p">,</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">      </span><span class="na">url</span><span class="p">=</span><span class="s">{https://arxiv.org/abs/2611.37711}</span><span class="p">,</span>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="p">}</span>
 </code></pre></div>
 
 

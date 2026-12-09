@@ -5,7 +5,7 @@
 <h3 align="center">
 <a href="https://nvlabs.github.io/Sana/docs/"><b>📚 Docs</b></a> | <a href="https://nvlabs.github.io/Sana/"><b>SANA</b></a> | <a href="https://nvlabs.github.io/Sana/Sana-1.5/"><b>SANA-1.5</b></a> | <a href="https://nvlabs.github.io/Sana/Sprint/"><b>SANA-Sprint</b></a> | <a href="https://nvlabs.github.io/Sana/Video/"><b>SANA-Video</b></a> | <a href="https://nvlabs.github.io/Sana/Video2/"><b>SANA-Video 2.0</b></a> | <a href="https://nvlabs.github.io/Sana/Video25/"><b>SANA-Video 2.5</b></a> | <a href="https://nvlabs.github.io/Sana/WM/"><b>SANA-WM</b></a> | <a href="https://nvlabs.github.io/Sana/Streaming/"><b>SANA-Streaming</b></a> | <a href="https://nvlabs.github.io/Sana/Robot/"><b>SANA-Robot</b></a> | <a href="https://nvlabs.github.io/Sana/Sol-RL/"><b>Sol-RL</b></a>
 
-<a href="https://nv-sana.mit.edu/"><b>Demo</b></a> | <a href="https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo"><b>🎬 SANA-Video 2.0 Demo</b></a> | <a href="https://huggingface.co/collections/Efficient-Large-Model/sana"><b>🤗 HuggingFace</b></a> | <a href="https://github.com/lawrence-cj/ComfyUI_ExtraModels"><b>ComfyUI</b></a> | <a href="https://github.com/sgl-project/sglang"><b>SGLang</b></a> | <a href="https://github.com/nvidia-cosmos/cosmos-rl/blob/main/examples/sana.md"><b>Cosmos-RL</b></a>
+<a href="https://nv-sana.mit.edu/"><b>Demo</b></a> | <a href="https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5"><b>🔊 SANA-Video 2.5 Demo</b></a> | <a href="https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo"><b>🎬 SANA-Video 2.0 Demo</b></a> | <a href="https://huggingface.co/collections/Efficient-Large-Model/sana"><b>🤗 HuggingFace</b></a> | <a href="https://github.com/lawrence-cj/ComfyUI_ExtraModels"><b>ComfyUI</b></a> | <a href="https://github.com/sgl-project/sglang"><b>SGLang</b></a> | <a href="https://github.com/nvidia-cosmos/cosmos-rl/blob/main/examples/sana.md"><b>Cosmos-RL</b></a>
 
 </h3>
 
@@ -15,6 +15,7 @@
   <a href="https://nv-sana.mit.edu/ctrlnet/"><img src="https://img.shields.io/static/v1?label=Demo:1x3090&message=ControlNet&color=yellow"></a> &ensp;
   <a href="https://nv-sana.mit.edu/sprint/"><img src="https://img.shields.io/static/v1?label=Demo:1x3090&message=SANA-Sprint&color=yellow"></a> &ensp;
   <a href="https://huggingface.co/spaces/Efficient-Large-Model/SanaSprint"><img src="https://img.shields.io/static/v1?label=Huggingface%20Demo&message=SANA-Sprint&color=yellow"></a> &ensp;
+  <a href="https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5"><img src="https://img.shields.io/static/v1?label=Huggingface%20Demo&message=SANA-Video%202.5&color=76B900"></a> &ensp;
   <a href="https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo"><img src="https://img.shields.io/static/v1?label=Huggingface%20Demo&message=SANA-Video%202.0&color=76B900"></a> &ensp;
 </p>
 
@@ -49,7 +50,7 @@ Join our [Discord](https://discord.gg/rde6eaE5Ta) to engage in discussions with 
 
 ## News
 
-- 🔥 [2026/12] 🔊 **SANA-Video 2.5** is released with training and inference code, the base model and a 4/8-step model! It generates 768p video with synchronized stereo audio from text. See [Project](https://nvlabs.github.io/Sana/Video25/) | [Paper](https://arxiv.org/abs/2611.37711) | [Doc](https://nvlabs.github.io/Sana/docs/sana_video25/) | [Model Zoo](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video-25) | [Weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
+- 🔥 [2026/12] 🔊 **SANA-Video 2.5** is released with training and inference code, the base model and a 4/8-step model! It generates 768p video with synchronized stereo audio from text. See [Online Demo](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5) | [Project](https://nvlabs.github.io/Sana/Video25/) | [Paper](https://arxiv.org/abs/2611.37711) | [Doc](https://nvlabs.github.io/Sana/docs/sana_video25/) | [Model Zoo](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video-25) | [Weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
 - 🔥 [2026/11] 🤖 **SANA-Robot: 4.5B World Action Model with Hybrid Memory** is released! Keeps a minute-level memory and runs in real time on edge devices. Finetuning and inference code and checkpoints are available. See [Project](https://nvlabs.github.io/Sana/Robot/) | [Code](https://github.com/NVlabs/Sana/tree/robot) | [Models](https://huggingface.co/collections/Efficient-Large-Model/sana-robot).
 - 🔥 [2026/10] 🎮 **StreamRender-H3** is released! A code-driven streaming render runtime connecting a controllable Three.js game engine to a multi-GPU H3 streaming renderer with browser video feedback. See [Project](https://nvlabs.github.io/Sana/Sol-Engine/StreamRender-H3/) | [Code](https://github.com/NVlabs/Sana/tree/sol-engine/models/streamrender_h3).
 - 🔥 [2026/10] ⚡ **Sol-H3** brings MiniMax-H3 to a single RTX 5090 or DGX Spark, now also in ComfyUI: one 1344×768 clip with audio in **35.5 s** on one RTX 5090 (989.0 s for the original 50-step model). See [Project](https://nvlabs.github.io/Sana/Sol-H3/) | [Code](https://github.com/NVlabs/Sana/tree/sol-engine/models/minimax_h3).

@@ -5,8 +5,8 @@ This release includes the model architecture, inference code with an optional
 prompt rewriter, a LoRA fine-tuning recipe, the 768p checkpoint, and a few-step
 model that samples in 8 or 4 steps without guidance.
 
-> **Release status:** Read the [paper](https://arxiv.org/abs/2611.37711), explore the [project page](https://nvlabs.github.io/Sana/Video25/),
-> or download the [base model and few-step model](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
+> **Release status:** Try the [online demo](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5), read the [paper](https://arxiv.org/abs/2611.37711),
+> explore the [project page](https://nvlabs.github.io/Sana/Video25/), or download the [base model and few-step model](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
 > It generates 5 to 15 seconds of 1344×768 video at 24 FPS with 32 kHz stereo audio.
 
 ## Architecture
@@ -90,6 +90,27 @@ non_diegetic_music: A slow solo cello melody that swells near the end.
   `[Shot N] At MM:SS.mmm, the camera cuts to ...`.
 - `overall_soundscape`: ambient and physical sounds. `N/A` requests silence.
 - `non_diegetic_music`: background score. `N/A` requests no score.
+
+## Online demo
+
+The [SANA-Video 2.5 Space](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5) runs the few-step model. Type an idea and the
+prompt rewriter turns it into the three-section script, or write the script
+yourself. Clips are 5 to 15 seconds, landscape or portrait. The same endpoint works
+from Python:
+
+```python
+from gradio_client import Client
+
+video, script, meta, audio, first_frame = Client("Efficient-Large-Model/SANA-Video-2.5").predict(
+    "A kitten watches rain on a window and meows at a raindrop.",  # idea or script
+    5,  # duration in seconds: 5, 10 or 15
+    8,  # steps: 8 or 4
+    0,  # seed (-1 for random)
+    True,  # rewrite the idea into a script
+    "landscape",  # or "portrait"
+    api_name="/generate",
+)
+```
 
 ## Inference
 

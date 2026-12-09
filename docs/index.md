@@ -26,6 +26,7 @@
   <a href="https://nv-sana.mit.edu/ctrlnet/"><img src="https://img.shields.io/static/v1?label=Demo:1x3090&message=ControlNet&color=green" alt="ControlNet"></a>
   <a href="https://nv-sana.mit.edu/sprint/"><img src="https://img.shields.io/static/v1?label=Demo:1x3090&message=Sprint&color=green" alt="Sprint"></a>
   <a href="https://huggingface.co/spaces/Efficient-Large-Model/SanaSprint"><img src="https://img.shields.io/static/v1?label=HF Demo&message=Sprint&color=green" alt="HF Sprint"></a>
+  <a href="https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5"><img src="https://img.shields.io/static/v1?label=HF Demo&message=Video%202.5&color=76B900" alt="HF SANA-Video 2.5"></a>
   <a href="https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo"><img src="https://img.shields.io/static/v1?label=HF Demo&message=Video%202.0&color=76B900" alt="HF SANA-Video 2.0"></a>
 </p>
 
@@ -50,7 +51,7 @@ ______________________________________________________________________
 | **Sana-Sprint** | Few-step generation via sCM (Consistency Model) distillation |
 | **Sana-Video** | Efficient video generation with Block Linear Attention |
 | **Sana-Video 2.0** | 5B/14B hybrid-attention video models with Attention Residuals; [project page](https://nvlabs.github.io/Sana/Video2/), [4-step preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo), and [50-step](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p) / [4-step](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p_4step) weights released |
-| **Sana-Video 2.5** | 768p video with synchronized stereo audio: the SANA-Video 2.0 14B vision tower plus a 2.6B audio transformer, joined by AV Cross-Attention; a few-step model samples in 8 or 4 steps; [docs](sana_video25.md) |
+| **Sana-Video 2.5** | 768p video with synchronized stereo audio: the SANA-Video 2.0 14B vision tower plus a 2.6B audio transformer, joined by AV Cross-Attention; a few-step model samples in 8 or 4 steps; [project page](https://nvlabs.github.io/Sana/Video25/), [online demo](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5), [docs](sana_video25.md) |
 | **LongSana** | Minute-length real-time video generation (with LongLive) |
 | **SANA-WM** | 2.6B world model for 720p, minute-scale video with 6-DoF camera control; [docs](sana_wm.md) |
 | **SANA-Streaming** | 2B real-time streaming video editing at 720p; [docs](sana_streaming.md) |
@@ -75,7 +76,7 @@ ______________________________________________________________________
 - 💻 **< 8GB VRAM** with 4-bit quantization
 - 🎬 **Efficient video generation** with Sana-Video
 - 🎥 **720p T2V/TI2V generation** with [SANA-Video 2.0](sana_video2.md) — [try the 4-step T2V preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo)
-- 🔊 **768p video with synchronized stereo audio** with [SANA-Video 2.5](sana_video25.md)
+- 🔊 **768p video with synchronized stereo audio** with [SANA-Video 2.5](sana_video25.md) — [try the few-step model online](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5)
 - ⏱️ **27 FPS real-time** minute-length video with LongSana
 - 📦 **Full training & inference codebase**
 

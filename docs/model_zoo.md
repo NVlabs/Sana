@@ -54,7 +54,7 @@
 
 ### [SANA-Video 2.5](https://arxiv.org/abs/2611.37711)
 
-[Documentation](sana_video25.md) · [Project](https://nvlabs.github.io/Sana/Video25/)
+[Documentation](sana_video25.md) · [Project](https://nvlabs.github.io/Sana/Video25/) · [Online demo](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5)
 
 | Model | Reso | pth link | diffusers | Precision | Description |
 | --- | --- | --- | --- | --- | --- |

@@ -548,7 +548,7 @@ def sol_attn_tiled_mps(
     if q.ndim != 4 or q.shape != k.shape or q.shape != v.shape:
         raise ValueError("q, k, and v must have the same BTHD shape")
     if q.shape[1] == 0:
-        return torch.empty_like(q)
+        return torch.empty(q.shape, device=q.device, dtype=q.dtype)
     if query_block_size not in (32, 64):
         raise ValueError("query_block_size must be 32 or 64")
     if q.stride(-1) != 1 or k.stride(-1) != 1 or v.stride(-1) != 1:
@@ -591,7 +591,7 @@ def sol_attn_tiled_mps(
     thresholds = _routing_thresholds(
         q_centroids, k_centroids.float(), scale, float(tau), thresh_type
     ).contiguous()
-    output = torch.empty_like(q)
+    output = torch.empty(q.shape, device=q.device, dtype=q.dtype)
     query_tiles = (tokens + query_block_size - 1) // query_block_size
     group_size = query_block_size * 4
     kernel = getattr(

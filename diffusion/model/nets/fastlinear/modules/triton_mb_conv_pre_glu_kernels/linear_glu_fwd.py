@@ -14,6 +14,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import math
+
 import torch
 import triton
 import triton.language as tl
@@ -189,7 +191,7 @@ def linear_glu_fwd_kernel(
     accumulator += bias
     accumulator_1 += bias_1
 
-    y = accumulator * accumulator_1 * tl.sigmoid(accumulator_1).to(y_ptr.dtype.element_ty)
+    y = (accumulator * accumulator_1 * tl.sigmoid(accumulator_1)).to(y_ptr.dtype.element_ty)
 
     # -----------------------------------------------------------
     # Write back the block of the output matrix C with masks.
@@ -213,29 +215,32 @@ def linear_glu_fwd(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor) ->
     assert x.shape[-1] == weight.shape[-1]  # C
     assert weight.shape[0] == bias.shape[0]  # D
     assert weight.shape[0] % 2 == 0  # D
-    M, K, N = torch.prod(torch.tensor(x.shape[:-1])).item(), x.shape[-1], weight.shape[0] // 2
+    M, K, N = math.prod(x.shape[:-1]), x.shape[-1], weight.shape[0] // 2
 
     # Allocates output.
     y = torch.empty(x.shape[:-1] + (N,), device=x.device, dtype=x.dtype)
+    if x.dtype != weight.dtype or x.dtype != bias.dtype:
+        raise NotImplementedError(f"data type {x.dtype} {weight.dtype} {bias.dtype} is not support")
+    if M == 0 or N == 0:
+        return y
+    x_2d = x.reshape(M, K)
+    y_2d = y.view(M, N)
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (triton.cdiv(M, META["BLOCK_SIZE_M"]) * triton.cdiv(N, META["BLOCK_SIZE_N"]),)
-    if x.dtype == weight.dtype == bias.dtype:
-        linear_glu_fwd_kernel[grid](
-            x,
-            weight,
-            bias,
-            y,  #
-            M,
-            N,
-            K,  #
-            x.stride(-2),
-            x.stride(-1),  #
-            weight.stride(0),
-            weight.stride(1),  #
-            bias.stride(0),
-            y.stride(-2),
-            y.stride(-1),
-        )
-    else:
-        raise NotImplementedError(f"data type {x.dtype} {weight.dtype} {bias.dtype} is not support")
+    linear_glu_fwd_kernel[grid](
+        x_2d,
+        weight,
+        bias,
+        y_2d,  #
+        M,
+        N,
+        K,  #
+        x_2d.stride(0),
+        x_2d.stride(1),  #
+        weight.stride(0),
+        weight.stride(1),  #
+        bias.stride(0),
+        y_2d.stride(0),
+        y_2d.stride(1),
+    )
     return y

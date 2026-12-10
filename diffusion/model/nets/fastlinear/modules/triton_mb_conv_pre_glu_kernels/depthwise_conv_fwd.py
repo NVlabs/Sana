@@ -31,15 +31,8 @@ def get_cuda_autotune_config():
         triton.Config({"BLOCK_SIZE_H": 128, "BLOCK_SIZE_W": 32}, num_stages=4, num_warps=4),
         triton.Config({"BLOCK_SIZE_H": 64, "BLOCK_SIZE_W": 32}, num_stages=5, num_warps=2),
         triton.Config({"BLOCK_SIZE_H": 32, "BLOCK_SIZE_W": 64}, num_stages=5, num_warps=2),
-        # Good config for fp8 inputs.
-        triton.Config({"BLOCK_SIZE_H": 128, "BLOCK_SIZE_W": 256}, num_stages=3, num_warps=8),
         triton.Config({"BLOCK_SIZE_H": 256, "BLOCK_SIZE_W": 128}, num_stages=3, num_warps=8),
         triton.Config({"BLOCK_SIZE_H": 256, "BLOCK_SIZE_W": 64}, num_stages=4, num_warps=4),
-        triton.Config({"BLOCK_SIZE_H": 64, "BLOCK_SIZE_W": 256}, num_stages=4, num_warps=4),
-        triton.Config({"BLOCK_SIZE_H": 128, "BLOCK_SIZE_W": 128}, num_stages=4, num_warps=4),
-        triton.Config({"BLOCK_SIZE_H": 128, "BLOCK_SIZE_W": 64}, num_stages=4, num_warps=4),
-        triton.Config({"BLOCK_SIZE_H": 64, "BLOCK_SIZE_W": 128}, num_stages=4, num_warps=4),
-        triton.Config({"BLOCK_SIZE_H": 128, "BLOCK_SIZE_W": 32}, num_stages=4, num_warps=4),
     ]
 
 
@@ -80,6 +73,10 @@ def depthwise_conv_fwd_kernel(
     stride_weight_k1,
     stride_weight_k2,  #
     stride_bias_c,
+    stride_y_b,
+    stride_y_h,
+    stride_y_w,
+    stride_y_c,
     # Meta-parameters
     BLOCK_SIZE_H: tl.constexpr,
     BLOCK_SIZE_W: tl.constexpr,  #
@@ -105,8 +102,11 @@ def depthwise_conv_fwd_kernel(
     offs_h = pid_h * BLOCK_SIZE_H + tl.arange(0, BLOCK_SIZE_H)
     offs_w = pid_w * BLOCK_SIZE_W + tl.arange(0, BLOCK_SIZE_W)
 
-    offs_xy = (
+    offs_x = (
         pid_b * stride_x_b + offs_h[:, None] * stride_x_h + offs_w[None, :] * stride_x_w + pid_c * stride_x_c
+    )  # BLOCK_SIZE_H, BLOCK_SIZE_W
+    offs_y = (
+        pid_b * stride_y_b + offs_h[:, None] * stride_y_h + offs_w[None, :] * stride_y_w + pid_c * stride_y_c
     )  # BLOCK_SIZE_H, BLOCK_SIZE_W
 
     K_2 = K // 2
@@ -119,16 +119,16 @@ def depthwise_conv_fwd_kernel(
                 weight_ptr + pid_c * stride_weight_c + (kh + K_2) * stride_weight_k1 + (kw + K_2) * stride_weight_k2
             )
             x = tl.load(
-                x_ptr + offs_xy + kh * stride_x_h + kw * stride_x_w, mask=mask_h[:, None] & mask_w[None, :], other=0.0
+                x_ptr + offs_x + kh * stride_x_h + kw * stride_x_w, mask=mask_h[:, None] & mask_w[None, :], other=0.0
             )
-            accumulator += weight * x
+            accumulator += weight.to(tl.float32) * x.to(tl.float32)
     bias = tl.load(bias_ptr + pid_c * stride_bias_c)
-    y = (accumulator + bias).to(y_ptr.dtype.element_ty)
+    y = (accumulator + bias.to(tl.float32)).to(y_ptr.dtype.element_ty)
 
     # -----------------------------------------------------------
     # Write back the block of the output matrix C with masks.
     y_mask = (offs_h[:, None] < H) & (offs_w[None, :] < W)
-    tl.store(y_ptr + offs_xy, y, mask=y_mask)
+    tl.store(y_ptr + offs_y, y, mask=y_mask)
 
 
 def depthwise_conv_fwd(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
@@ -145,33 +145,39 @@ def depthwise_conv_fwd(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor
     assert weight.shape[1] == weight.shape[2]  # K
     B, H, W, C = x.shape
     K = weight.shape[1]
+    assert K % 2 == 1, f"Kernel size K must be odd, got {K}"
 
     # Allocates output.
     y = torch.empty_like(x)
+    if x.dtype != weight.dtype or x.dtype != bias.dtype:
+        raise NotImplementedError(f"data type {x.dtype} {weight.dtype} {bias.dtype} is not support")
+    if B == 0 or H == 0 or W == 0 or C == 0:
+        return y
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (B * C * triton.cdiv(H, META["BLOCK_SIZE_H"]) * triton.cdiv(W, META["BLOCK_SIZE_W"]),)
-    if x.dtype == weight.dtype == bias.dtype:
-        depthwise_conv_fwd_kernel[grid](
-            x,
-            weight,
-            bias,
-            y,  #
-            B,
-            H,
-            W,
-            C,
-            K,  #
-            x.stride(0),
-            x.stride(1),
-            x.stride(2),
-            x.stride(3),  #
-            weight.stride(0),
-            weight.stride(1),
-            weight.stride(2),  #
-            bias.stride(0),
-        )
-    else:
-        raise NotImplementedError(f"data type {x.dtype} {weight.dtype} {bias.dtype} is not support")
+    depthwise_conv_fwd_kernel[grid](
+        x,
+        weight,
+        bias,
+        y,  #
+        B,
+        H,
+        W,
+        C,
+        K,  #
+        x.stride(0),
+        x.stride(1),
+        x.stride(2),
+        x.stride(3),  #
+        weight.stride(0),
+        weight.stride(1),
+        weight.stride(2),  #
+        bias.stride(0),
+        y.stride(0),
+        y.stride(1),
+        y.stride(2),
+        y.stride(3),  #
+    )
     return y
 
 

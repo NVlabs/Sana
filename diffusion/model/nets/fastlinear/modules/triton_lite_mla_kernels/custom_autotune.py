@@ -17,10 +17,12 @@
 import builtins
 import os
 import pickle
+import tempfile
 import time
 
 import torch
 import torch.distributed as dist
+import triton
 from triton.runtime.autotuner import Autotuner
 
 
@@ -33,30 +35,39 @@ class CustomAutotuner(Autotuner):
         else:
             device_name = "cpu"
 
+        triton_version = (
+            str(getattr(triton, "__version__", "unknown")).replace(" ", "_").replace("/", "_").replace("\\", "_")
+        )
         self.best_config_cache_path = os.path.expanduser(
             os.path.join(
                 "~",
                 ".triton",
                 "best_config_cache",
+                triton_version,
                 device_name,
                 self.base_fn.__name__ + ".pkl",
             )
         )
         if os.path.exists(self.best_config_cache_path):
-            with open(self.best_config_cache_path, "rb") as f:
-                self.cache = pickle.load(f)
+            try:
+                with open(self.best_config_cache_path, "rb") as f:
+                    loaded_cache = pickle.load(f)
+                if isinstance(loaded_cache, dict):
+                    self.cache = loaded_cache
+            except Exception:
+                pass
 
     def run(self, *args, **kwargs):
         self.nargs = dict(zip(self.arg_names, args))
         used_cached_result = True
         if len(self.configs) > 1:
             all_args = {**self.nargs, **kwargs}
-            _args = []
-            for name in self.arg_names:
-                if name in all_args:
-                    _args.append(all_args[name])
-            key = [_args[i] for i in self.key_idx]
-            for arg in _args:
+            _args = {k: v for k, v in all_args.items() if k in self.arg_names}
+            if hasattr(self, "keys"):
+                key = [_args[k] for k in self.keys if k in _args]
+            else:
+                key = [_args[self.arg_names[i]] for i in self.key_idx if self.arg_names[i] in _args]
+            for _, arg in _args.items():
                 if hasattr(arg, "dtype"):
                     key.append(str(arg.dtype))
             key = tuple(key)
@@ -69,13 +80,34 @@ class CustomAutotuner(Autotuner):
                 bench_end = time.time()
                 self.bench_time = bench_end - bench_start
                 self.cache[key] = builtins.min(timings, key=timings.get)
-                self.pre_hook(args, reset_only=True)
+                if self.pre_hook is not None and not getattr(self, "user_defined_pre_hook", False):
+                    if hasattr(self, "reset_idx"):
+                        self.pre_hook(args, reset_only=True)
+                    else:
+                        full_nargs = {**self.nargs, **kwargs, **self.cache[key].all_kwargs()}
+                        self.pre_hook(full_nargs, reset_only=True)
                 self.configs_timings = timings
                 if not dist.is_initialized() or dist.get_rank() == 0:
                     best_config_cache_dir = os.path.dirname(self.best_config_cache_path)
                     os.makedirs(best_config_cache_dir, exist_ok=True)
-                    with open(self.best_config_cache_path, "wb") as f:
-                        pickle.dump(self.cache, f)
+                    tmp_path = None
+                    try:
+                        with tempfile.NamedTemporaryFile(
+                            mode="wb",
+                            dir=best_config_cache_dir,
+                            prefix=".tmp_",
+                            suffix=".pkl",
+                            delete=False,
+                        ) as f:
+                            tmp_path = f.name
+                            pickle.dump(self.cache, f)
+                        os.replace(tmp_path, self.best_config_cache_path)
+                    except Exception:
+                        if tmp_path is not None and os.path.exists(tmp_path):
+                            try:
+                                os.remove(tmp_path)
+                            except OSError:
+                                pass
             config = self.cache[key]
         else:
             config = self.configs[0]
@@ -104,11 +136,21 @@ def custom_autotune(
     restore_value=None,
     pre_hook=None,
     post_hook=None,
-    warmup=25,
-    rep=100,
+    warmup=None,
+    rep=None,
     use_cuda_graph=False,
 ):
     def decorator(fn):
+        autotuner_kwargs = {
+            "pre_hook": pre_hook,
+            "post_hook": post_hook,
+            "prune_configs_by": prune_configs_by,
+            "use_cuda_graph": use_cuda_graph,
+        }
+        if warmup is not None:
+            autotuner_kwargs["warmup"] = warmup
+        if rep is not None:
+            autotuner_kwargs["rep"] = rep
         return CustomAutotuner(
             fn,
             fn.arg_names,
@@ -116,12 +158,7 @@ def custom_autotune(
             key,
             reset_to_zero,
             restore_value,
-            pre_hook=pre_hook,
-            post_hook=post_hook,
-            prune_configs_by=prune_configs_by,
-            warmup=warmup,
-            rep=rep,
-            use_cuda_graph=use_cuda_graph,
+            **autotuner_kwargs,
         )
 
     return decorator

@@ -17,7 +17,6 @@ import warnings
 from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
-import cv2
 import numpy as np
 import pyrallis
 import torch
@@ -28,17 +27,11 @@ warnings.filterwarnings("ignore")  # ignore warning
 
 
 from diffusion import DPMS, FlowEuler
-from diffusion.data.datasets.utils import (
-    ASPECT_RATIO_512_TEST,
-    ASPECT_RATIO_1024_TEST,
-    ASPECT_RATIO_2048_TEST,
-    ASPECT_RATIO_4096_TEST,
-)
 from diffusion.model.builder import build_model, get_tokenizer_and_text_encoder, get_vae, vae_decode, vae_encode
 from diffusion.model.utils import get_weight_dtype, prepare_prompt_ar, resize_and_crop_tensor
 from diffusion.utils.config import SanaConfig, model_init_config
 from diffusion.utils.logger import get_root_logger
-from tools.controlnet.utils import get_scribble_map, transform_control_signal
+from tools.controlnet.utils import transform_control_signal
 
 # from diffusion.utils.misc import read_config
 from tools.download import find_model
@@ -453,9 +446,11 @@ class SanaPipelineInpaint(nn.Module):
                     noised_latent = vae_encode(
                         self.config.vae.vae_type, self.vae, image, self.config.vae.sample_posterior, self.device
                     )
-                    latent_mask = (
-                        latent_mask.repeat(1, noised_latent.shape[1], 1, 1).to(self.device).to(self.weight_dtype)
-                    )
+                    if latent_mask.shape[1] != noised_latent.shape[1]:
+                        if latent_mask.shape[1] > 1:
+                            latent_mask = latent_mask[:, :1]
+                        latent_mask = latent_mask.repeat(1, noised_latent.shape[1], 1, 1)
+                    latent_mask = latent_mask.to(self.device).to(self.weight_dtype)
                     # noised_latent = self.renoise_image(image, scheduler, total_steps=num_inference_steps,renoise_steps=renoise_steps)  # Example usage of renoise_image
                     sample = scheduler.sample_mask(
                         x=z,

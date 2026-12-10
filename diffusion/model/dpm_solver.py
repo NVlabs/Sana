@@ -1786,6 +1786,139 @@ class DPM_Solver:
         else:
             return x
 
+    def sample_mask(
+        self,
+        x,
+        img_latent,
+        latent_mask,
+        steps=20,
+        t_start=None,
+        t_end=None,
+        order=2,
+        skip_type="time_uniform",
+        method="multistep",
+        lower_order_final=True,
+        denoise_to_zero=False,
+        solver_type="dpmsolver",
+        atol=0.0078,
+        rtol=0.05,
+        return_intermediate=False,
+        flow_shift=1.0,
+        generator=None,
+    ):
+        """
+        Compute a masked inpainting sample at time `t_end` by DPM-Solver.
+
+        Mask polarity matches ``app/sana_pipeline_inpaint.py`` and ``app/app_sana_inpaint.py``:
+            - ``latent_mask == 1``: region to inpaint / generate (evolves freely under the solver).
+            - ``latent_mask == 0``: region to preserve from clean ``img_latent`` (blended with
+              ``add_noise(img_latent, t, noise)`` at intermediate steps and clean ``img_latent``
+              at the final denoised step).
+        """
+        if img_latent is None or latent_mask is None:
+            return self.sample(
+                x,
+                steps=steps,
+                t_start=t_start,
+                t_end=t_end,
+                order=order,
+                skip_type=skip_type,
+                method=method,
+                lower_order_final=lower_order_final,
+                denoise_to_zero=denoise_to_zero,
+                solver_type=solver_type,
+                atol=atol,
+                rtol=rtol,
+                return_intermediate=return_intermediate,
+                flow_shift=flow_shift,
+            )
+
+        t_0 = 1.0 / self.noise_schedule.total_N if t_end is None else t_end
+        t_T = self.noise_schedule.T if t_start is None else t_start
+        assert (
+            t_0 > 0 and t_T > 0
+        ), "Time range needs to be greater than 0. For discrete-time DPMs, it needs to be in [1 / N, 1], where N is the length of betas array"
+        if method == "adaptive":
+            raise ValueError("Cannot use adaptive solver for masked sampling")
+        if method not in ["multistep", "singlestep", "singlestep_fixed"]:
+            raise ValueError(f"Got wrong method {method}")
+
+        device = x.device
+        dtype = x.dtype
+        img_latent = img_latent.to(device=device, dtype=dtype)
+        if img_latent.shape != x.shape:
+            img_latent = img_latent.expand_as(x)
+        latent_mask = latent_mask.to(device=device, dtype=dtype)
+
+        if generator is not None:
+            gen_device = generator.device if hasattr(generator, "device") else device
+            noise = torch.randn(x.shape, device=gen_device, dtype=dtype, generator=generator).to(device=device)
+        elif t_start is None or t_start >= self.noise_schedule.T:
+            noise = x.clone()
+        else:
+            noise = torch.randn(x.shape, device=device, dtype=dtype)
+
+        if method == "multistep":
+            assert steps >= order
+            timesteps = self.get_time_steps(
+                skip_type=skip_type, t_T=t_T, t_0=t_0, N=steps, device=device, shift=flow_shift
+            )
+            t_init = timesteps[0]
+            final_step = steps + 1 if denoise_to_zero else steps
+        elif method == "singlestep":
+            timesteps_outer, orders = self.get_orders_and_timesteps_for_singlestep_solver(
+                steps=steps, order=order, skip_type=skip_type, t_T=t_T, t_0=t_0, device=device
+            )
+            t_init = timesteps_outer[0]
+            final_step = len(orders) if denoise_to_zero else len(orders) - 1
+        else:
+            K = steps // order
+            assert K >= 1
+            timesteps_outer = self.get_time_steps(skip_type=skip_type, t_T=t_T, t_0=t_0, N=K, device=device)
+            t_init = timesteps_outer[0]
+            final_step = K if denoise_to_zero else K - 1
+
+        def _blend(xt, t, use_clean=False):
+            if use_clean or (t.numel() == 1 and t.item() <= 0.0):
+                known = img_latent.to(dtype=xt.dtype)
+            else:
+                t_vec = t.reshape(1).to(device=xt.device)
+                known = self.add_noise(img_latent, t_vec, noise=noise).to(dtype=xt.dtype)
+            mask = latent_mask.to(dtype=xt.dtype)
+            return mask * xt + (1.0 - mask) * known
+
+        orig_correcting_xt_fn = self.correcting_xt_fn
+
+        def _mask_correcting_xt_fn(xt, t, step):
+            if orig_correcting_xt_fn is not None:
+                xt = orig_correcting_xt_fn(xt, t, step)
+            use_clean = (denoise_to_zero and step == final_step) or (
+                not denoise_to_zero and step == final_step and t_end is None
+            )
+            return _blend(xt, t, use_clean=use_clean)
+
+        x = _blend(x, t_init, use_clean=False)
+        self.correcting_xt_fn = _mask_correcting_xt_fn
+        try:
+            return self.sample(
+                x,
+                steps=steps,
+                t_start=t_start,
+                t_end=t_end,
+                order=order,
+                skip_type=skip_type,
+                method=method,
+                lower_order_final=lower_order_final,
+                denoise_to_zero=denoise_to_zero,
+                solver_type=solver_type,
+                atol=atol,
+                rtol=rtol,
+                return_intermediate=return_intermediate,
+                flow_shift=flow_shift,
+            )
+        finally:
+            self.correcting_xt_fn = orig_correcting_xt_fn
+
     def sample_frame_aware(
         self,
         x,

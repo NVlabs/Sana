@@ -51,6 +51,8 @@ Per-tensor reasoning
 
 from __future__ import annotations
 
+import functools
+
 from diffusers.models._modeling_parallel import ContextParallelInput, ContextParallelOutput
 
 
@@ -88,6 +90,7 @@ def assert_no_attention_mask(transformer) -> None:
     """
     original = transformer.forward
 
+    @functools.wraps(original)
     def guarded(*args, **kwargs):
         mask = kwargs.get("attention_mask")
         if mask is None and len(args) >= 11:

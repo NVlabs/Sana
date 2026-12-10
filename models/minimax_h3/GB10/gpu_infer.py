@@ -40,6 +40,7 @@ import paths
 paths.setup()
 
 import argparse
+import functools
 import glob
 import json
 import os
@@ -101,6 +102,7 @@ class GpuTimer:
 def instrument(module: torch.nn.Module, timer: GpuTimer, method: str = "forward"):
     original = getattr(module, method)
 
+    @functools.wraps(original)
     def wrapped(*args, **kwargs):
         device = next(module.parameters()).device
         with timer.span(device):

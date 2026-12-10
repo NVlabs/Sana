@@ -66,7 +66,14 @@ def sol_attn_supported(q) -> bool:
         import torch
     except Exception:  # pragma: no cover - torch is a runtime dependency
         return False
-    if q.ndim != 4 or q.shape[-1] != HEAD_DIM or q.dtype != torch.bfloat16:
+    if (
+        q.ndim != 4
+        or q.shape[0] == 0
+        or q.shape[1] == 0
+        or q.shape[2] == 0
+        or q.shape[-1] != HEAD_DIM
+        or q.dtype != torch.bfloat16
+    ):
         return False
     if q.device.type == "mps":
         return hasattr(torch.mps, "compile_shader")
@@ -143,6 +150,8 @@ def _run_sol_attn_bthd(
         or v0.shape != q0.shape
         or k0.dtype != q0.dtype
         or v0.dtype != q0.dtype
+        or k0.device != q0.device
+        or v0.device != q0.device
     ):
         return dense()
 
@@ -312,7 +321,10 @@ def _use_dense_layer() -> bool:
     _SOL_STATS["dispatch_calls"] += 1
     layer = _SOL_CTX.layer
     _SOL_CTX.layer += 1
-    dense = _SOL_CTX.step < _SOL_CTX.dense_steps or layer in _SOL_CTX.dense_layers
+    dense = (
+        (_SOL_CTX.dense_steps > 0 and _SOL_CTX.step < _SOL_CTX.dense_steps)
+        or layer in _SOL_CTX.dense_layers
+    )
     if dense:
         _SOL_STATS["dense_guard_calls"] += 1
     return dense
@@ -395,6 +407,10 @@ def make_sol_attn_dispatch(
             and not enable_gqa
             and (scale is None or math.isclose(float(scale), _DEFAULT_SCALE))
             and query.shape == key.shape == value.shape
+            and key.dtype == query.dtype
+            and value.dtype == query.dtype
+            and key.device == query.device
+            and value.device == query.device
             and sol_attn_supported(query)
         )
         if eligible:
@@ -648,6 +664,11 @@ def make_mmdit_sol_attn_dispatch(
             and not enable_gqa
             and (scale is None or math.isclose(float(scale), _DEFAULT_SCALE))
             and query.shape == key.shape == value.shape
+            and key.dtype == query.dtype
+            and value.dtype == query.dtype
+            and key.device == query.device
+            and value.device == query.device
+            and attn_mask.device == query.device
             and query.shape[1] > video_len
             and sol_attn_supported(query)
         )

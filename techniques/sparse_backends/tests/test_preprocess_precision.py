@@ -88,7 +88,7 @@ def test_every_pooling_configuration_matches_float64_reference(backend, shape, k
                 for kernel, descriptor, output in zip(
                     (module._reduce_kc_kernel, module._reduce_vc_kernel), descriptors, (kc, vc)
                 ):
-                    kernel.fn[(1, blocks, batch * heads)](
+                    kernel.fn[(batch * heads, blocks, 1)](
                         descriptor, output, tokens, heads, blocks, dim, 64, dim, **launch
                     )
             else:
@@ -97,7 +97,7 @@ def test_every_pooling_configuration_matches_float64_reference(backend, shape, k
                     torch.full((batch, padded_blocks, heads, dim), 123.0, device="cuda", dtype=torch.bfloat16)
                     for _ in range(2)
                 ]
-                module._reduce_kv_kernel.fn[(blocks, batch * heads)](
+                module._reduce_kv_kernel.fn[(batch * heads, blocks)](
                     k, v, kc, vc, tokens, tokens, padded_blocks, heads, dim, 64, **launch
                 )
                 for value in (kc, vc):

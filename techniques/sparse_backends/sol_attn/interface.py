@@ -28,8 +28,8 @@ def _validate_inputs(
 ):
     if q.ndim != 4 or q.shape != k.shape or q.shape != v.shape:
         raise ValueError("q, k, and v must share shape [B, T, H, 128]")
-    if q.shape[1] == 0 or q.shape[3] != 128:
-        raise ValueError("Sol-Attn requires T > 0 and head dimension 128")
+    if q.shape[0] == 0 or q.shape[1] == 0 or q.shape[2] == 0 or q.shape[3] != 128:
+        raise ValueError("Sol-Attn requires B > 0, T > 0, H > 0, and head dimension 128")
     if any(x.dtype != torch.bfloat16 for x in (q, k, v)):
         raise TypeError("q, k, and v must use torch.bfloat16")
     if (

@@ -59,12 +59,13 @@ def _forward_tma(
     BLOCK_SIZE: tl.constexpr,
     GROUP_SIZE: tl.constexpr,
 ):
-    v_tile, q_block, batch_head = (
+    batch_head, q_block, v_tile = (
         tl.program_id(0),
         tl.program_id(1),
         tl.program_id(2),
     )
     batch, head = batch_head // H, batch_head % H
+    batch_i64 = batch.to(tl.int64)
     group_offsets = tl.max_contiguous(
         tl.arange(0, GROUP_SIZE),
         GROUP_SIZE,
@@ -83,7 +84,7 @@ def _forward_tma(
     scale_log2 = scale * 1.4426950408889634
     tail_length = T - (NT - 1) * BLOCK_SIZE
     route_threshold = tl.load(
-        threshold + (batch * NT + q_block) * H + head
+        threshold + (batch_i64 * NT + q_block) * H + head
     )
 
     for group_start in range(0, NT, GROUP_SIZE):
@@ -213,12 +214,13 @@ def _forward_ptr(
     BLOCK_SIZE: tl.constexpr,
     GROUP_SIZE: tl.constexpr,
 ):
-    v_tile, q_block, batch_head = (
+    batch_head, q_block, v_tile = (
         tl.program_id(0),
         tl.program_id(1),
         tl.program_id(2),
     )
     batch, head = batch_head // H, batch_head % H
+    batch_i64 = batch.to(tl.int64)
     group_offsets = tl.max_contiguous(
         tl.arange(0, GROUP_SIZE),
         GROUP_SIZE,
@@ -232,7 +234,7 @@ def _forward_ptr(
     q_tokens = q_block * BLOCK_SIZE + token_offsets
     q_valid = q_tokens < T
     q_offsets = (
-        ((batch * T + q_tokens[:, None]).to(tl.int64) * H + head) * D
+        ((batch_i64 * T + q_tokens[:, None]) * H + head) * D
         + dims[None, :]
     )
     q = tl.load(q_ptr + q_offsets, mask=q_valid[:, None], other=0.0)
@@ -243,18 +245,18 @@ def _forward_ptr(
     row_max = tl.full((BLOCK_SIZE,), -float("inf"), tl.float32)
     scale_log2 = scale * 1.4426950408889634
     route_threshold = tl.load(
-        threshold_ptr + (batch * NT + q_block) * H + head
+        threshold_ptr + (batch_i64 * NT + q_block) * H + head
     )
 
     for group_start in range(0, NT, GROUP_SIZE):
         block_indices = group_start + group_offsets
         valid = block_indices < NT
         kc_offsets = (
-            ((batch * NPAD + block_indices[:, None]) * H + head) * D
+            ((batch_i64 * NPAD + block_indices[:, None]) * H + head) * D
             + dims[None, :]
         )
         vc_offsets = (
-            ((batch * NPAD + block_indices[:, None]) * H + head) * D
+            ((batch_i64 * NPAD + block_indices[:, None]) * H + head) * D
             + value_dims[None, :]
         )
         kc = tl.load(kc_ptr + kc_offsets)
@@ -324,7 +326,7 @@ def _forward_ptr(
             kv_tokens = block * BLOCK_SIZE + token_offsets
             kv_valid = kv_tokens < T
             k_offsets = (
-                ((batch * T + kv_tokens[:, None]).to(tl.int64) * H + head)
+                ((batch_i64 * T + kv_tokens[:, None]) * H + head)
                 * D
                 + dims[None, :]
             )
@@ -349,7 +351,7 @@ def _forward_ptr(
                 axis=1,
             )
             v_offsets = (
-                ((batch * T + kv_tokens[:, None]).to(tl.int64) * H + head)
+                ((batch_i64 * T + kv_tokens[:, None]) * H + head)
                 * D
                 + value_dims[None, :]
             )
@@ -365,7 +367,7 @@ def _forward_ptr(
             row_max = new_max
 
     output_offsets = (
-        ((batch * T + q_tokens[:, None]).to(tl.int64) * H + head) * D
+        ((batch_i64 * T + q_tokens[:, None]) * H + head) * D
         + value_dims[None, :]
     )
     tl.store(
@@ -398,6 +400,11 @@ def sol_attn(
         sink_start,
         exact_block_mask,
     )
+    if arch is None:
+        raise RuntimeError(
+            "Triton Sol-Attn requires a CUDA tensor on an NVIDIA GPU with "
+            f"compute capability >= 8.0; got device {q.device}"
+        )
     if arch[0] < 8:
         raise RuntimeError(
             "Triton Sol-Attn requires an NVIDIA GPU with compute "
@@ -414,80 +421,81 @@ def sol_attn(
     )
     use_tma = _use_tma(q.device)
 
-    if use_tma:
-        # Keep the original descriptor-backed preprocessing on TMA devices.
-        # The pointer preprocessing below exists only for older architectures.
-        from ..preprocess import prepare as prepare_tma
+    with torch.cuda.device(q.device):
+        if use_tma:
+            # Keep the original descriptor-backed preprocessing on TMA devices.
+            # The pointer preprocessing below exists only for older architectures.
+            from ..preprocess import prepare as prepare_tma
 
-        kc, vc, threshold = prepare_tma(
+            kc, vc, threshold = prepare_tma(
+                q,
+                k,
+                v,
+                scale=scale,
+                tau=tau,
+                thresh_type=thresh_type,
+            )
+            output = torch.empty_like(v)
+            block_shape = [1, BLOCK, 1, head_dim]
+            summary_shape = [1, GROUP, 1, head_dim]
+            _forward_tma[(batch * heads, blocks, 1)](
+                TensorDescriptor.from_tensor(q, block_shape),
+                TensorDescriptor.from_tensor(k, block_shape),
+                TensorDescriptor.from_tensor(v, block_shape),
+                TensorDescriptor.from_tensor(kc, summary_shape),
+                TensorDescriptor.from_tensor(vc, summary_shape),
+                threshold,
+                TensorDescriptor.from_tensor(output, block_shape),
+                scale,
+                tokens,
+                sink_start_block,
+                sink_end_block,
+                exact_block_mask,
+                exact_block_mask is not None,
+                sink_tokens > 0,
+                heads,
+                head_dim,
+                blocks,
+                head_dim,
+                BLOCK,
+                GROUP,
+            )
+            return output
+
+        kc, vc, threshold = prepare_ptr(
             q,
             k,
             v,
             scale=scale,
             tau=tau,
             thresh_type=thresh_type,
+            tokens=tokens,
         )
         output = torch.empty_like(v)
-        block_shape = [1, BLOCK, 1, head_dim]
-        summary_shape = [1, GROUP, 1, head_dim]
-        _forward_tma[(1, blocks, batch * heads)](
-            TensorDescriptor.from_tensor(q, block_shape),
-            TensorDescriptor.from_tensor(k, block_shape),
-            TensorDescriptor.from_tensor(v, block_shape),
-            TensorDescriptor.from_tensor(kc, summary_shape),
-            TensorDescriptor.from_tensor(vc, summary_shape),
+        grid = lambda meta: (batch * heads, blocks, head_dim // meta["BV"])
+        _forward_ptr[grid](
+            q,
+            k,
+            v,
+            kc,
+            vc,
             threshold,
-            TensorDescriptor.from_tensor(output, block_shape),
+            output,
             scale,
             tokens,
+            kc.shape[1],
             sink_start_block,
             sink_end_block,
             exact_block_mask,
-            exact_block_mask is not None,
-            sink_tokens > 0,
-            heads,
-            head_dim,
-            blocks,
-            head_dim,
-            BLOCK,
-            GROUP,
+            HAS_EXACT_BLOCK_MASK=exact_block_mask is not None,
+            HAS_SINK=sink_tokens > 0,
+            H=heads,
+            D=head_dim,
+            NT=blocks,
+            BLOCK_SIZE=BLOCK,
+            GROUP_SIZE=GROUP,
         )
         return output
-
-    kc, vc, threshold = prepare_ptr(
-        q,
-        k,
-        v,
-        scale=scale,
-        tau=tau,
-        thresh_type=thresh_type,
-        tokens=tokens,
-    )
-    output = torch.empty_like(v)
-    grid = lambda meta: (head_dim // meta["BV"], blocks, batch * heads)
-    _forward_ptr[grid](
-        q,
-        k,
-        v,
-        kc,
-        vc,
-        threshold,
-        output,
-        scale,
-        tokens,
-        kc.shape[1],
-        sink_start_block,
-        sink_end_block,
-        exact_block_mask,
-        HAS_EXACT_BLOCK_MASK=exact_block_mask is not None,
-        HAS_SINK=sink_tokens > 0,
-        H=heads,
-        D=head_dim,
-        NT=blocks,
-        BLOCK_SIZE=BLOCK,
-        GROUP_SIZE=GROUP,
-    )
-    return output
 
 
 __all__ = ["sol_attn"]

@@ -258,8 +258,6 @@ def proj_divide_bwd(grad_y: torch.Tensor, proj_weight: torch.Tensor, vk_q: torch
     Output:
         grad_vk_q: (B, N, H, C+1)
     """
-    assert vk_q.is_contiguous()  # to ensure the stride of vk_q and grad_vk_q are the same
-
     assert grad_y.dim() == 3 and proj_weight.dim() == 2 and vk_q.dim() == 4
     assert grad_y.shape[0] == vk_q.shape[0]
     assert grad_y.shape[1] == vk_q.shape[1]
@@ -272,26 +270,34 @@ def proj_divide_bwd(grad_y: torch.Tensor, proj_weight: torch.Tensor, vk_q: torch
     M, K, N = B_ * N_, H_ * C_, H_ * C_
 
     # Allocates output.
-    grad_vk_q = torch.empty_like(vk_q)
+    grad_vk_q = torch.empty((B_, N_, H_, C1_), device=vk_q.device, dtype=vk_q.dtype)
+    if M == 0 or N == 0:
+        return grad_vk_q
+
+    grad_y_2d = grad_y.reshape(M, K)
+    vk_q_c = vk_q.contiguous()
+    vk_q_3d = vk_q_c.view(M, H_, C1_)
+    grad_vk_q_3d = grad_vk_q.view(M, H_, C1_)
+
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (triton.cdiv(M, META["BLOCK_SIZE_M"]) * triton.cdiv(N, META["BLOCK_SIZE_N"]),)
     proj_divide_bwd_kernel[grid](
-        grad_y,
+        grad_y_2d,
         proj_weight,
-        vk_q,
-        grad_vk_q,  #
+        vk_q_3d,
+        grad_vk_q_3d,  #
         M,
         N,
         K,
         H_,
         C_,  #
-        grad_y.stride(1),
-        grad_y.stride(2),  #
+        grad_y_2d.stride(0),
+        grad_y_2d.stride(1),  #
         proj_weight.stride(0),
         proj_weight.stride(1),  #
-        grad_vk_q.stride(1),
-        grad_vk_q.stride(2),
-        grad_vk_q.stride(3),  #
+        grad_vk_q_3d.stride(0),
+        grad_vk_q_3d.stride(1),
+        grad_vk_q_3d.stride(2),  #
         eps,
         BLOCK_SIZE_C_=C_,
     )

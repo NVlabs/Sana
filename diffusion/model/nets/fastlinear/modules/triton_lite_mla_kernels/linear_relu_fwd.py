@@ -14,6 +14,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import math
+
 import torch
 import triton
 import triton.language as tl
@@ -188,7 +190,7 @@ def linear_relu_fwd(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     # Check constraints.
     assert a.shape[-1] == b.shape[1], "Incompatible dimensions"
     assert a.dim() >= 2 and b.dim() == 2
-    M, K, N = torch.prod(torch.tensor(a.shape[:-1])).item(), a.shape[-1], b.shape[0]
+    M, K, N = math.prod(a.shape[:-1]), a.shape[-1], b.shape[0]
     assert N % 3 == 0  # first 2/3 of N need relu
 
     # ref_c = a@b.mT
@@ -198,25 +200,30 @@ def linear_relu_fwd(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
     # Allocates output.
     c = torch.empty(a.shape[:-1] + (N,), device=a.device, dtype=a.dtype)
     relu_mask = torch.empty(a.shape[:-1] + (N,), device=a.device, dtype=bool)
+    if a.dtype != b.dtype:
+        raise NotImplementedError(f"data type {a.dtype} {b.dtype} is not support")
+    if M == 0 or N == 0:
+        return c, relu_mask
+
+    a_2d = a.reshape(M, K)
+    c_2d = c.view(M, N)
+    relu_mask_2d = relu_mask.view(M, N)
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (triton.cdiv(M, META["BLOCK_SIZE_M"]) * triton.cdiv(N, META["BLOCK_SIZE_N"]),)
-    if a.dtype == b.dtype:
-        linear_relu_fwd_kernel[grid](
-            a,
-            b,
-            c,
-            relu_mask,  #
-            M,
-            N,
-            K,
-            2 * N // 3,  #
-            a.stride(-2),
-            a.stride(-1),  #
-            b.stride(0),
-            b.stride(1),  #
-            c.stride(-2),
-            c.stride(-1),  # the stride of c and relu_mask should be the same
-        )
-    else:
-        raise NotImplementedError(f"data type {a.dtype} {b.dtype} is not support")
+    linear_relu_fwd_kernel[grid](
+        a_2d,
+        b,
+        c_2d,
+        relu_mask_2d,  #
+        M,
+        N,
+        K,
+        2 * N // 3,  #
+        a_2d.stride(0),
+        a_2d.stride(1),  #
+        b.stride(0),
+        b.stride(1),  #
+        c_2d.stride(0),
+        c_2d.stride(1),  # the stride of c and relu_mask should be the same
+    )
     return c, relu_mask

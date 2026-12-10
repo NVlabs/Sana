@@ -76,6 +76,14 @@ def vk_q_mm_relu_bwd_kernel(
     stride_q_n,
     stride_q_h,
     stride_q_c,
+    stride_q_mask_b,
+    stride_q_mask_n,
+    stride_q_mask_h,
+    stride_q_mask_c,
+    stride_grad_vk_b,
+    stride_grad_vk_h,
+    stride_grad_vk_c1,
+    stride_grad_vk_c,
     stride_grad_q_b,
     stride_grad_q_n,
     stride_grad_q_h,
@@ -118,8 +126,20 @@ def vk_q_mm_relu_bwd_kernel(
     vk_offs = (
         pid_b * stride_vk_b + pid_h * stride_vk_h + offs_c1[:, None] * stride_vk_c1 + offs_c[None, :] * stride_vk_c
     )  # C1, C
+    grad_vk_offs = (
+        pid_b * stride_grad_vk_b
+        + pid_h * stride_grad_vk_h
+        + offs_c1[:, None] * stride_grad_vk_c1
+        + offs_c[None, :] * stride_grad_vk_c
+    )  # C1, C
     q_offs = (
         pid_b * stride_q_b + pid_h * stride_q_h + offs_c[:, None] * stride_q_c + offs_n[None, :] * stride_q_n
+    )  # C, n
+    q_mask_offs = (
+        pid_b * stride_q_mask_b
+        + pid_h * stride_q_mask_h
+        + offs_c[:, None] * stride_q_mask_c
+        + offs_n[None, :] * stride_q_mask_n
     )  # C, n
     grad_q_offs = (
         pid_b * stride_grad_q_b
@@ -128,14 +148,14 @@ def vk_q_mm_relu_bwd_kernel(
         + offs_n[None, :] * stride_grad_q_n
     )  # C, n
 
-    vk = tl.load(vk_ptr + vk_offs, mask=c1_mask[:, None] & c_mask[None, :], other=0.0)  # C1, C
+    vk = tl.load(vk_ptr + vk_offs, mask=c1_mask[:, None] & c_mask[None, :], other=0.0).to(tl.float32)  # C1, C
     grad_vk = tl.zeros((BLOCK_SIZE_C, BLOCK_SIZE_C1), dtype=tl.float32)
     for n in range(0, tl.cdiv(N, BLOCK_SIZE_N)):
         n_mask = offs_n < N - n * BLOCK_SIZE_N
 
-        grad_vk_q = tl.load(grad_vk_q_ptrs, mask=n_mask[:, None] & c1_mask[None, :], other=0.0)  # n, C1
+        grad_vk_q = tl.load(grad_vk_q_ptrs, mask=n_mask[:, None] & c1_mask[None, :], other=0.0).to(tl.float32)  # n, C1
         q = tl.load(q_ptr + q_offs, mask=c_mask[:, None] & n_mask[None, :], other=0.0).to(tl.float32)  # C, n
-        q_relu_mask = tl.load(q_relu_mask_ptr + q_offs, mask=c_mask[:, None] & n_mask[None, :], other=0)  # C, n
+        q_relu_mask = tl.load(q_relu_mask_ptr + q_mask_offs, mask=c_mask[:, None] & n_mask[None, :], other=0)  # C, n
 
         grad_q = tl.trans(tl.dot(grad_vk_q, vk))  # n, C -> C, n
         grad_q = tl.where(q_relu_mask, grad_q, 0).to(grad_q_ptr.dtype.element_ty)  # C, n
@@ -145,9 +165,14 @@ def vk_q_mm_relu_bwd_kernel(
 
         grad_vk_q_ptrs += BLOCK_SIZE_N * stride_vk_q_n
         q_offs += BLOCK_SIZE_N * stride_q_n
+        q_mask_offs += BLOCK_SIZE_N * stride_q_mask_n
         grad_q_offs += BLOCK_SIZE_N * stride_grad_q_n
 
-    tl.store(grad_vk_ptr + vk_offs, tl.trans(grad_vk), mask=c1_mask[:, None] & c_mask[None, :])
+    tl.store(
+        grad_vk_ptr + grad_vk_offs,
+        tl.trans(grad_vk).to(grad_vk_ptr.dtype.element_ty),
+        mask=c1_mask[:, None] & c_mask[None, :],
+    )
 
 
 def vk_q_mm_relu_bwd(
@@ -164,16 +189,18 @@ def vk_q_mm_relu_bwd(
         grad_vk: (B, H, C+1, C), fp32
     """
 
-    assert grad_vk_q.dim() == 4 and vk.dim() == 4 and q.dim() == 4 and q_relu_mask.dim() == 4
-    assert q.shape == q_relu_mask.shape
+    assert grad_vk_q.dim() == 4 and vk.dim() == 4 and q.dim() == 4 and q_relu_mask.dim() == 4 and grad_q.dim() == 4
+    assert q.shape == q_relu_mask.shape == grad_q.shape
     assert grad_vk_q.shape[0] == vk.shape[0] == q.shape[0]  # B
     assert grad_vk_q.shape[1] == q.shape[1]  # N
-    assert grad_vk_q.shape[2] == vk.shape[1] == q.shape[2]  # N
+    assert grad_vk_q.shape[2] == vk.shape[1] == q.shape[2]  # H
     assert grad_vk_q.shape[3] - 1 == vk.shape[2] - 1 == vk.shape[3] == q.shape[3]  # C
 
     B, N, H, C = q.shape
     # Allocates output.
     grad_vk = torch.empty_like(vk)
+    if B == 0 or H == 0:
+        return grad_vk
 
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (B * H,)
@@ -200,12 +227,20 @@ def vk_q_mm_relu_bwd(
         q.stride(1),
         q.stride(2),
         q.stride(3),  #
+        q_relu_mask.stride(0),
+        q_relu_mask.stride(1),
+        q_relu_mask.stride(2),
+        q_relu_mask.stride(3),  #
+        grad_vk.stride(0),
+        grad_vk.stride(1),
+        grad_vk.stride(2),
+        grad_vk.stride(3),  #
         grad_q.stride(0),
         grad_q.stride(1),
         grad_q.stride(2),
         grad_q.stride(3),  #
-        BLOCK_SIZE_C=triton.next_power_of_2(C),
-        BLOCK_SIZE_C1=triton.next_power_of_2(C + 1),
+        BLOCK_SIZE_C=max(16, triton.next_power_of_2(C)),
+        BLOCK_SIZE_C1=max(16, triton.next_power_of_2(C + 1)),
     )
 
     return grad_vk

@@ -72,10 +72,22 @@ def vk_mm_relu_bwd_kernel(
     stride_k_n,
     stride_k_h,
     stride_k_c,
+    stride_v_b,
+    stride_v_n,
+    stride_v_h,
+    stride_v_c,
+    stride_k_mask_b,
+    stride_k_mask_n,
+    stride_k_mask_h,
+    stride_k_mask_c,
     stride_grad_k_b,
     stride_grad_k_n,
     stride_grad_k_h,
     stride_grad_k_c,
+    stride_grad_v_b,
+    stride_grad_v_n,
+    stride_grad_v_h,
+    stride_grad_v_c,
     # Meta-parameters
     BLOCK_SIZE_C: tl.constexpr,
     BLOCK_SIZE_N: tl.constexpr,  #
@@ -108,19 +120,34 @@ def vk_mm_relu_bwd_kernel(
         + offs_c[:, None] * stride_vk_c1
         + offs_c[None, :] * stride_vk_c
     )  # Cv, Ck
-    grad_vk = tl.load(grad_vk_ptrs, mask=c_mask[:, None] & c_mask[None, :], other=0.0)  # Cv, Ck
+    grad_vk = tl.load(grad_vk_ptrs, mask=c_mask[:, None] & c_mask[None, :], other=0.0).to(tl.float32)  # Cv, Ck
     grad_vk_last_row_ptrs = (
         grad_vk_ptr + pid_b * stride_vk_b + pid_h * stride_vk_h + C * stride_vk_c1 + offs_c * stride_vk_c
     )  # Ck
-    grad_vk_last_row = tl.load(grad_vk_last_row_ptrs, mask=c_mask, other=0.0)  # Ck
+    grad_vk_last_row = tl.load(grad_vk_last_row_ptrs, mask=c_mask, other=0.0).to(tl.float32)  # Ck
     k_offs = (
         pid_b * stride_k_b + pid_h * stride_k_h + offs_n[:, None] * stride_k_n + offs_c[None, :] * stride_k_c
+    )  # n, C
+    v_offs = (
+        pid_b * stride_v_b + pid_h * stride_v_h + offs_n[:, None] * stride_v_n + offs_c[None, :] * stride_v_c
+    )  # n, C
+    k_mask_offs = (
+        pid_b * stride_k_mask_b
+        + pid_h * stride_k_mask_h
+        + offs_n[:, None] * stride_k_mask_n
+        + offs_c[None, :] * stride_k_mask_c
     )  # n, C
     grad_k_offs = (
         pid_b * stride_grad_k_b
         + pid_h * stride_grad_k_h
         + offs_n[:, None] * stride_grad_k_n
         + offs_c[None, :] * stride_grad_k_c
+    )  # n, C
+    grad_v_offs = (
+        pid_b * stride_grad_v_b
+        + pid_h * stride_grad_v_h
+        + offs_n[:, None] * stride_grad_v_n
+        + offs_c[None, :] * stride_grad_v_c
     )  # n, C
 
     for n in range(0, tl.cdiv(N, BLOCK_SIZE_N)):
@@ -129,16 +156,19 @@ def vk_mm_relu_bwd_kernel(
 
         k = tl.load(k_ptr + k_offs, mask=nc_mask, other=0.0).to(tl.float32)  # n, Ck
         grad_v = tl.dot(k, tl.trans(grad_vk)).to(grad_v_ptr.dtype.element_ty)  # n, Cv
-        tl.store(grad_v_ptr + grad_k_offs, grad_v, mask=nc_mask)
+        tl.store(grad_v_ptr + grad_v_offs, grad_v, mask=nc_mask)
 
-        v = tl.load(v_ptr + k_offs, mask=nc_mask, other=0.0).to(tl.float32)  # n, Ck
+        v = tl.load(v_ptr + v_offs, mask=nc_mask, other=0.0).to(tl.float32)  # n, Ck
         grad_k = tl.dot(v, grad_vk) + grad_vk_last_row  # n, Ck
-        k_relu_mask = tl.load(k_relu_mask_ptr + k_offs, mask=nc_mask, other=0)  # n, Ck
+        k_relu_mask = tl.load(k_relu_mask_ptr + k_mask_offs, mask=nc_mask, other=0)  # n, Ck
         grad_k = tl.where(k_relu_mask, grad_k, 0).to(grad_k_ptr.dtype.element_ty)  # n, Ck
         tl.store(grad_k_ptr + grad_k_offs, grad_k, mask=nc_mask)
 
         k_offs += BLOCK_SIZE_N * stride_k_n
+        v_offs += BLOCK_SIZE_N * stride_v_n
+        k_mask_offs += BLOCK_SIZE_N * stride_k_mask_n
         grad_k_offs += BLOCK_SIZE_N * stride_grad_k_n
+        grad_v_offs += BLOCK_SIZE_N * stride_grad_v_n
 
 
 def vk_mm_relu_bwd(
@@ -159,15 +189,22 @@ def vk_mm_relu_bwd(
         grad_v: (B, N, H, C), fp16
     """
 
-    assert grad_vk.dim() == 4 and k.dim() == 4 and v.dim() == 4 and k_relu_mask.dim() == 4
-    assert k.shape == v.shape == k_relu_mask.shape
+    assert (
+        grad_vk.dim() == 4
+        and k.dim() == 4
+        and v.dim() == 4
+        and k_relu_mask.dim() == 4
+        and grad_k.dim() == 4
+        and grad_v.dim() == 4
+    )
+    assert k.shape == v.shape == k_relu_mask.shape == grad_k.shape == grad_v.shape
     assert grad_vk.shape[0] == k.shape[0]  # B
-    assert grad_vk.shape[1] == k.shape[2]  # N
+    assert grad_vk.shape[1] == k.shape[2]  # H
     assert grad_vk.shape[2] - 1 == grad_vk.shape[3] == k.shape[3]  # C
 
-    assert k.stride() == v.stride() == k_relu_mask.stride()
-
     B, N, H, C = k.shape
+    if B == 0 or H == 0 or N == 0:
+        return
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (B * H,)
     vk_mm_relu_bwd_kernel[grid](
@@ -189,9 +226,21 @@ def vk_mm_relu_bwd(
         k.stride(1),
         k.stride(2),
         k.stride(3),  #
+        v.stride(0),
+        v.stride(1),
+        v.stride(2),
+        v.stride(3),  #
+        k_relu_mask.stride(0),
+        k_relu_mask.stride(1),
+        k_relu_mask.stride(2),
+        k_relu_mask.stride(3),  #
         grad_k.stride(0),
         grad_k.stride(1),
         grad_k.stride(2),
         grad_k.stride(3),  #
-        BLOCK_SIZE_C=triton.next_power_of_2(C),
+        grad_v.stride(0),
+        grad_v.stride(1),
+        grad_v.stride(2),
+        grad_v.stride(3),  #
+        BLOCK_SIZE_C=max(16, triton.next_power_of_2(C)),
     )

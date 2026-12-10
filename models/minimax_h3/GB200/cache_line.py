@@ -35,6 +35,8 @@ same node, from the same seed.
 
 from __future__ import annotations
 
+import functools
+
 import torch
 import torch.distributed as dist
 
@@ -136,6 +138,7 @@ def bind_cache_context(transformer, name: str = "cond") -> None:
 
     original = transformer.forward
 
+    @functools.wraps(original)
     def wrapped(*args, **kwargs):
         with transformer.cache_context(name):
             return original(*args, **kwargs)

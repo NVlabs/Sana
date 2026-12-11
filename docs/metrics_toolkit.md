@@ -1,6 +1,6 @@
 # 💻 How to Inference & Test Metrics (FID, CLIP Score, GenEval, DPG-Bench, etc...)
 
-This ToolKit will automatically inference your model and log the metrics results onto wandb as chart for better illustration. We curerntly support:
+This ToolKit will automatically inference your model and log the metrics results onto wandb as chart for better illustration. We currently support:
 
 - [x] [FID](https://github.com/mseitzer/pytorch-fid) & [CLIP-Score](https://github.com/openai/CLIP)
 - [x] [GenEval](https://github.com/djghosh13/geneval)
@@ -16,7 +16,7 @@ Make sure you can activate the following envs:
 
 ### 0.1 Prepare data.
 
-Metirc FID & CLIP-Score on [MJHQ-30K](https://huggingface.co/datasets/playgroundai/MJHQ-30K)
+Metric FID & CLIP-Score on [MJHQ-30K](https://huggingface.co/datasets/playgroundai/MJHQ-30K)
 
 ```python
 from huggingface_hub import hf_hub_download

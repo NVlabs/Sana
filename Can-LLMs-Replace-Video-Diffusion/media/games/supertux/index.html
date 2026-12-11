@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Antarctica rebuild (from a gameplay clip)</title>
+<style>
+  html, body { margin: 0; background: #10151c; color: #dfe8f0; font-family: Verdana, "DejaVu Sans", Arial, sans-serif; }
+  #wrap { max-width: 1280px; margin: 0 auto; padding: 8px; }
+  canvas { width: 100%; height: auto; display: block; background: #72b4d1; image-rendering: auto; outline: 1px solid #2a3644; }
+  #keys { display: flex; flex-wrap: wrap; gap: 6px 22px; padding: 8px 2px; font-size: 14px; }
+  #keys b { display: inline-block; min-width: 20px; padding: 1px 6px; margin-right: 4px; border: 1px solid #7890a8; border-radius: 4px; background: #1c2632; color: #fff; text-align: center; }
+  #note { font-size: 12px; color: #93a4b5; line-height: 1.5; }
+  a { color: #9cd; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="1280" height="800" tabindex="0"></canvas>
+  <div id="keys">
+    <span><b>&larr;</b><b>&rarr;</b> or <b>A</b><b>D</b> walk / run</span>
+    <span><b>Space</b> or <b>&uarr;</b> or <b>W</b> jump (hold = higher)</span>
+    <span><b>&darr;</b> or <b>S</b> duck (big Tux); duck + jump = backflip</span>
+    <span><b>R</b> restart</span>
+    <span><b>P</b> pause</span>
+    <span><b>M</b> sound on/off</span>
+    <span><b>I</b> play the inferred clip inputs</span>
+  </div>
+  <div id="note">
+    A rebuild of the first 21 seconds of a SuperTux "Welcome to Antarctica" play-through, made from the video alone:
+    level layout, physics constants and rules were measured from the clip; every sprite is drawn in code (canvas paths), every sound is synthesised.
+    Rules: hit <i>?</i> blocks from below for a coin or the egg; the egg makes Tux big; big Tux smashes wooden crates with his head; jump on walkers to squash them;
+    touching one from the side makes big Tux small and costs small Tux the try (press R). The level ends where the clip stops showing it (x = 2400 px).
+  </div>
+</div>
+<script src="game.js"></script>
+<script>
+(function () {
+  var G = window.TuxRebuild, cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  var mk = function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  var state = G.newState(), keys = {}, paused = false, started = false, sound = true, acc = 0, last = null, replay = null, replayPos = 0, deadT = 0;
+  var actx = null;
+  function beep(f0, f1, dur, type, vol) {
+    if (!sound) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      var o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+      o.type = type || 'square'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      g.gain.setValueAtTime(vol || 0.06, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur);
+    } catch (e) {}
+  }
+  function sfx(ev) {
+    for (var i = 0; i < ev.length; i++) {
+      var e = ev[i].e;
+      if (e === 'jump') beep(330, 660, 0.14, 'square', 0.04);
+      else if (e === 'backflip') beep(300, 900, 0.3, 'triangle', 0.07);
+      else if (e === 'coin' || e === 'bonus_coin') beep(988, 1319, 0.12, 'square', 0.05);
+      else if (e === 'stomp') beep(220, 90, 0.12, 'sawtooth', 0.07);
+      else if (e === 'crate_break') beep(160, 50, 0.18, 'sawtooth', 0.08);
+      else if (e === 'block_bump' || e === 'bonk') beep(140, 110, 0.06, 'square', 0.04);
+      else if (e === 'grow' || e === 'egg_spawn') beep(392, 784, 0.35, 'triangle', 0.07);
+      else if (e === 'info') beep(523, 523, 0.1, 'sine', 0.06);
+      else if (e === 'hurt') beep(400, 120, 0.3, 'sawtooth', 0.07);
+      else if (e === 'death') beep(500, 60, 0.7, 'sawtooth', 0.08);
+    }
+  }
+  var MAP = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'jump', ArrowUp: 'jump', KeyW: 'jump', ArrowDown: 'down', KeyS: 'down' };
+  function restart() { state = G.newState(); replay = null; deadT = 0; }
+  window.addEventListener('keydown', function (e) {
+    if (MAP[e.code]) { keys[MAP[e.code]] = true; started = true; replay = null; e.preventDefault(); }
+    else if (e.code === 'KeyR') { restart(); started = true; }
+    else if (e.code === 'KeyP') paused = !paused;
+    else if (e.code === 'KeyM') sound = !sound;
+    else if (e.code === 'KeyI') { if (window.INFERRED_INPUTS) { restart(); replay = window.INFERRED_INPUTS; replayPos = 0; started = true; } }
+  });
+  window.addEventListener('keyup', function (e) { if (MAP[e.code]) { keys[MAP[e.code]] = false; e.preventDefault(); } });
+  window.addEventListener('blur', function () { keys = {}; });
+  function tick() {
+    var inp;
+    if (replay) {
+      if (replayPos >= replay.length) { replay = null; inp = {}; }
+      else { var a = replay[replayPos++]; inp = { left: !!a[0], right: !!a[1], jump: !!a[2], down: !!a[3] }; }
+    } else inp = { left: !!keys.left, right: !!keys.right, jump: !!keys.jump, down: !!keys.down };
+    G.step(state, inp); sfx(state.events);
+    if (state.tux.dead > 0) { deadT += G.DT; if (deadT > 2.5) restart(); }
+  }
+  function overlay() {
+    ctx.save(); ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    function line(t, y, px, col) { ctx.font = 'bold ' + px + 'px Verdana, "DejaVu Sans", Arial, sans-serif'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(t, 640, y); ctx.fillStyle = col || '#fff'; ctx.fillText(t, 640, y); }
+    if (!started) {
+      ctx.fillStyle = 'rgba(20,30,44,0.55)'; ctx.fillRect(250, 96, 780, 190);
+      line('Welcome to Antarctica - rebuilt from a clip', 136, 24, '#ffee5a');
+      line('Left / Right or A / D: walk and run     Space / Up / W: jump (hold for height)', 172, 15);
+      line('Down / S: duck when big, duck + jump: backflip     R: restart   P: pause   M: sound', 198, 15);
+      line('I: watch the inputs inferred from the clip        Press any control key to start', 224, 15);
+      line('? blocks give coins or the egg; big Tux smashes crates; jump on walkers', 258, 14, '#cfe');
+    } else if (paused) line('PAUSED (P)', 380, 30, '#ffee5a');
+    else if (state.tux.dead > 0) line('Ouch! Restarting... (R)', 380, 28, '#ffee5a');
+    if (replay) line('replaying inferred inputs: frame ' + replayPos + ' / ' + replay.length, 60, 14, '#ffee5a');
+    ctx.restore();
+  }
+  function frame(ts) {
+    if (last === null) last = ts;
+    acc += Math.min(0.25, (ts - last) / 1000); last = ts;
+    while (acc >= G.DT) { if (started && !paused) tick(); acc -= G.DT; }
+    G.render(ctx, state, mk); overlay();
+    requestAnimationFrame(frame);
+  }
+  // test hooks for headless checks (tools/check_browser.js)
+  window.__game = { state: function () { return state; }, step: function (inp) { G.step(state, inp); G.render(ctx, state, mk); }, reset: restart };
+  requestAnimationFrame(frame);
+})();
+</script>
+<script src="inferred_inputs.js"></script>
+</body>
+</html>

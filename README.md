@@ -50,6 +50,7 @@ Join our [Discord](https://discord.gg/rde6eaE5Ta) to engage in discussions with 
 
 ## News
 
+- 🎉 [2026/12] **SANA-Video 2.0** was accepted to **ICLR 2027**. [OpenReview](https://openreview.net/forum?id=c4eh9PW3da) | [arXiv](https://arxiv.org/abs/2607.21553) | [Project](https://nvlabs.github.io/Sana/Video2/).
 - 🔥 [2026/12] 🔊 **SANA-Video 2.5** is released with training and inference code, the base model and a 4/8-step model! It generates 768p video with synchronized stereo audio from text. See [Online Demo](https://huggingface.co/spaces/Efficient-Large-Model/SANA-Video-2.5) | [Project](https://nvlabs.github.io/Sana/Video25/) | [Paper](https://arxiv.org/abs/2611.37711) | [Doc](https://nvlabs.github.io/Sana/docs/sana_video25/) | [Model Zoo](https://nvlabs.github.io/Sana/docs/model_zoo/#sana-video-25) | [Weights](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.5).
 - 🔥 [2026/11] 🤖 **SANA-Robot: 4.5B World Action Model with Hybrid Memory** is released! Keeps a minute-level memory and runs in real time on edge devices. Finetuning and inference code and checkpoints are available. See [Project](https://nvlabs.github.io/Sana/Robot/) | [Code](https://github.com/NVlabs/Sana/tree/robot) | [Models](https://huggingface.co/collections/Efficient-Large-Model/sana-robot).
 - 🔥 [2026/10] 🎮 **StreamRender-H3** is released! A code-driven streaming render runtime connecting a controllable Three.js game engine to a multi-GPU H3 streaming renderer with browser video feedback. See [Project](https://nvlabs.github.io/Sana/Sol-Engine/StreamRender-H3/) | [Code](https://github.com/NVlabs/Sana/tree/sol-engine/models/streamrender_h3).
@@ -391,14 +392,12 @@ Thanks go to these wonderful contributors:
       url={https://arxiv.org/abs/2509.24695},
     }
 
-@misc{chen2026sanavideo2,
+@inproceedings{chen2027sanavideo2,
       title={SANA-Video 2.0: Hybrid Linear Attention with Attention Residuals for Efficient Video Generation},
       author={Junsong Chen and Jincheng Yu and Yitong Li and Shuchen Xue and Haozhe Liu and Jingyu Xin and Yuyang Zhao and Tian Ye and Zhangjie Wu and Zian Wang and Daquan Zhou and Ping Luo and Song Han and Enze Xie},
-      year={2026},
-      eprint={2607.21553},
-      archivePrefix={arXiv},
-      primaryClass={cs.CV},
-      url={https://arxiv.org/abs/2607.21553},
+      booktitle={International Conference on Learning Representations},
+      year={2027},
+      url={https://openreview.net/forum?id=c4eh9PW3da},
 }
 
 @misc{chen2026sanavideo25,

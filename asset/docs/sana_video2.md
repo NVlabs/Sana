@@ -7,6 +7,8 @@ and 720p reference configs for the 5B variant, and a post-trained 5B checkpoint
 for 720p, 8-second generation. The 14B config and checkpoint are not included
 yet.
 
+> **Paper:** Accepted to **ICLR 2027**. [OpenReview](https://openreview.net/forum?id=c4eh9PW3da) | [arXiv](https://arxiv.org/abs/2607.21553).
+
 > **Release status:** Explore the [project page](https://nvlabs.github.io/Sana/Video2/),
 > try the [4-step 5B 720p preview](https://huggingface.co/spaces/Efficient-Large-Model/sana-video2-5b-720p-demo),
 > or download the [50-step](https://huggingface.co/Efficient-Large-Model/SANA-Video_2.0_5B_720p)

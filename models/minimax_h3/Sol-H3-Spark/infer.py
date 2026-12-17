@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 
 from runtime.config import (TASKS, REF_IMAGE_MATCH_CHOICES, REF_STAGE1_ATTN_CHOICES,
+                            STAGE2_PROMPT_MODE_CHOICES,
                             load_paths, normalize_case, read_cases)
 from runtime.pipeline import Pipeline
 
@@ -27,6 +28,8 @@ def main(argv=None):
                         help="Ref2VA only: match each image to the stage1 (default) or stage2 pixel area")
     parser.add_argument("--ref-stage1-attn", choices=REF_STAGE1_ATTN_CHOICES,
                         help="Ref2VA only: dense FA4 (default) or dense-first Sol-Attn; Stage2 is unchanged")
+    parser.add_argument("--stage2-prompt-mode", choices=STAGE2_PROMPT_MODE_CHOICES, default=None,
+                        help="Stage2 conditioning: fixed generic prompt (default) or pre-encoded per-request user prompt")
     parser.add_argument("--output-dir", type=Path, required=True, help="New directory; existing runs are never overwritten")
     args = parser.parse_args(argv)
     try:
@@ -61,8 +64,12 @@ def main(argv=None):
 
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
+    extra_kwargs = {}
+    if args.stage2_prompt_mode is not None:
+        extra_kwargs["stage2_prompt_mode"] = args.stage2_prompt_mode
     pipeline = Pipeline(paths, args.output_dir, task=cases[0]["task"],
-                        ref_image_match=args.ref_image_match, ref_stage1_attn=args.ref_stage1_attn)
+                        ref_image_match=args.ref_image_match, ref_stage1_attn=args.ref_stage1_attn,
+                        **extra_kwargs)
     try:
         print("Loading models and running one full warmup (reported separately).", flush=True)
         pipeline.start(cases[0])

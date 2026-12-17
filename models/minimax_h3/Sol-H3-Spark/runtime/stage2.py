@@ -16,7 +16,7 @@ import time
 
 from .latent_transfer import (WIRE_METADATA, load_latent_capture, load_payload,
                               sha256, validate_request_id, write_new)
-from .prompt_cache import FIXED_PROMPT, load_cache
+from .prompt_cache import FIXED_PROMPT, STAGE2_PROMPT_MODES, load_cache, normalize_stage2_prompt
 from .stage2_ops.h3_upscale import (ADAPTER_OUTPUT, H3_INPUT, H3_UPSCALED,
                                    REFINER_INPUT, upscale_comfy_normalized_h3)
 from .stage2_ops.models import SIGMAS, TILES, construct, public_refiner_modules
@@ -157,6 +157,9 @@ class Session:
         config = config.get("stage2", config)
         self.compile_enabled = config.get("compile", True)
         self.fixed_prompt = config.get("fixed_prompt", FIXED_PROMPT)
+        self.stage2_prompt_mode = config.get("prompt_mode", "fixed")
+        if self.stage2_prompt_mode not in STAGE2_PROMPT_MODES:
+            raise ValueError(f"Stage2 prompt_mode must be one of {STAGE2_PROMPT_MODES}")
         if type(self.compile_enabled) is not bool:
             raise ValueError("compile must be a boolean")
         self.paths = {key: Path(paths[key]).expanduser().resolve(strict=True) for key in REQUIRED_PATHS}
@@ -193,7 +196,9 @@ class Session:
             self._owns_dist = True
         if dist.get_world_size() != 1:
             raise RuntimeError("Spark requires one distributed rank")
-        self.prompt_cache = load_cache(self.paths["prompt_cache"], prompt=self.fixed_prompt, torch_module=torch)
+        self.prompt_cache = load_cache(
+            self.paths["prompt_cache"], prompt=self.fixed_prompt,
+            mode=self.stage2_prompt_mode, torch_module=torch)
         base, compat = public_refiner_modules(self.ltx_root)
         with torch.inference_mode():
             self.models = _refiner_class(base, compat, self)()
@@ -211,6 +216,11 @@ class Session:
             "all2all_copy_elision": self.models.all2all_receipt,
             "denoiser_dummy_warmup": False, "latent_only_transfer": True}
         self.timings["startup_s"] = self.session_receipt["session_initialization_s"]
+
+    def _stage2_prompt_for_row(self, row):
+        if self.stage2_prompt_mode == "fixed":
+            return self.fixed_prompt
+        return normalize_stage2_prompt(row["prompt"])
 
     def prepare(self, request_id, output_root):
         started_ns = time.monotonic_ns()
@@ -245,7 +255,8 @@ class Session:
             before = models.h3_upscaler_calls, models.adapter_convert_calls, self.prompt_cache.context_calls
             layout_before = self.conv_layout_receipt["calls"]
             output = root / "refined_1344x768_121f.mp4"
-            record = {"prompt_id": row["case_id"], "prompt": self.fixed_prompt, "seed": row["seed"],
+            stage2_prompt = self._stage2_prompt_for_row(row)
+            record = {"prompt_id": row["case_id"], "prompt": stage2_prompt, "seed": row["seed"],
                       "source_index": row["source_index"], "index": 0, "_source_path": "/dev/null"}
             with self.torch.inference_mode():
                 result = models.run_diagnostic(record, output)

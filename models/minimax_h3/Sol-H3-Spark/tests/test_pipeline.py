@@ -266,5 +266,29 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn("HF_TOKEN", env)
 
 
+    def test_stage2_prompt_mode_user_propagates_without_altering_default_recipe(self):
+        import infer
+        default_recipe = load_recipe("t2va")
+        self.assertNotIn("prompt_mode", default_recipe["stage2"])
+        user_recipe = load_recipe("t2va", stage2_prompt_mode="user")
+        self.assertEqual(user_recipe["stage2"]["prompt_mode"], "user")
+        self.assertFalse(user_recipe["stage2"]["online_text_encoder"])
+        with self.assertRaises(ValueError):
+            load_recipe("t2va", stage2_prompt_mode="invalid")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.object(infer, "load_paths", return_value={}), \
+                 mock.patch.object(infer, "Pipeline") as factory, \
+                 mock.patch.object(infer.signal, "signal"), contextlib.redirect_stdout(io.StringIO()):
+                factory.return_value.report = {"mean_e2e_s": 1.0}
+                factory.return_value.generate.return_value = {"status": "PASS"}
+                factory.return_value.root = root / "run"
+                infer.main(["--paths", "unused.json", "--output-dir", str(root / "run"),
+                            "--prompt", "A snow leopard.", "--stage2-prompt-mode", "user"])
+                factory.assert_called_once_with({}, root / "run", task="t2va",
+                                                ref_image_match=None, ref_stage1_attn=None,
+                                                stage2_prompt_mode="user")
+
+
 if __name__ == "__main__":
     unittest.main()

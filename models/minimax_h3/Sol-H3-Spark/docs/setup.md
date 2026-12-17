@@ -128,6 +128,23 @@ BF16-generated cache are not interchangeable. `gemma_tokenizer` points to the
 same embedded-assets checkpoint as `offline_gemma`. Cache generation runs
 before resident sessions and is excluded from request timing.
 
+### Optional: per-request Stage2 user prompts (reduces semantic/identity drift)
+
+High-sigma Stage2 refinement (`0.909375`) with the fixed generic prompt can
+occasionally drift fine subject semantics (e.g. wildlife species, gender/facial
+identity, or small props). To condition Stage2 on each case's actual user prompt
+without increasing resident Spark GPU memory, pre-encode your batch prompts into
+a `schema_version=2` multi-prompt cache in one offline Gemma pass:
+
+```bash
+PYTHONPATH="$PWD/dependencies/offline-context:$PWD" \
+  /absolute/stage2-env/bin/python -m runtime.cache_builder \
+  --paths paths.json --prompts examples/prompts.jsonl --output /absolute/user-prompts.pt
+```
+
+Point `prompt_cache` in `paths.json` to that file and pass
+`--stage2-prompt-mode user` to `infer.py`. Default behavior (`fixed`) is unchanged.
+
 Continue with [inference examples](../README.md#run). See
 [component terms](../THIRD_PARTY_NOTICES.md) before redistribution; the selected
 H3 upscaler source and weights do not declare an explicit license.

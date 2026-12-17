@@ -4,7 +4,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from runtime.cache_builder import build_cache, prompt_stats
+from runtime.cache_builder import _unique_stage2_prompts, build_cache, prompt_stats
 from runtime.cache_ops.int8_header import (
     Int8ConvRotLayerSpec, _expected_gemma_modules, partition_dev_int8_convrot_specs,
 )
@@ -75,6 +75,16 @@ class CacheBuilderContracts(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 build_cache({}, target)
             self.assertEqual(target.read_bytes(), b"existing")
+
+
+    def test_unique_stage2_prompts_normalizes_dedups_and_keeps_fixed_prompt(self):
+        prompts = _unique_stage2_prompts([
+            "integrated_multimodal_description: A snow leopard.",
+            "  A snow leopard.  ",
+            "A female astronaut.",
+        ])
+        self.assertEqual(prompts[0], "4K, refined, high quality, cinematic detail, clean textures, natural motion.")
+        self.assertEqual(prompts[1:], ["A snow leopard.", "A female astronaut."])
 
 
 if __name__ == "__main__":

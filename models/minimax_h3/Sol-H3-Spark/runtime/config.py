@@ -10,6 +10,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 TASKS = ("t2va", "fl2va", "ref2va")
 REF_IMAGE_MATCH_CHOICES = ("stage1", "stage2")
 REF_STAGE1_ATTN_CHOICES = ("dense", "sol")
+STAGE2_PROMPT_MODE_CHOICES = ("fixed", "user")
 FROZEN_RECIPE_SHA256 = "f3bec3ed9dee7bc92f6e936937dd1d5828852b4e485469c2e1d13727c4a41aab"
 REQUIRED_PATHS = (
     "stage1_python", "stage2_python", "qwen_python", "h3_model", "vsa_lora",
@@ -19,7 +20,7 @@ REQUIRED_PATHS = (
 )
 
 
-def load_recipe(task="t2va", *, ref_image_match=None, ref_stage1_attn=None):
+def load_recipe(task="t2va", *, ref_image_match=None, ref_stage1_attn=None, stage2_prompt_mode=None):
     recipe = json.loads((PACKAGE / "configs/default.json").read_text())
     # This is a record of the implemented recipe, not an ablation interface.
     canonical = json.dumps(recipe, sort_keys=True, separators=(",", ":")).encode()
@@ -59,6 +60,11 @@ def load_recipe(task="t2va", *, ref_image_match=None, ref_stage1_attn=None):
             }
         recipe["stage1"].pop("sparsity")
         recipe["stage1"].pop("tile_size")
+    if stage2_prompt_mode is not None:
+        if stage2_prompt_mode not in STAGE2_PROMPT_MODE_CHOICES:
+            raise ValueError(f"stage2_prompt_mode must be one of {STAGE2_PROMPT_MODE_CHOICES}")
+        if stage2_prompt_mode != "fixed":
+            recipe["stage2"]["prompt_mode"] = stage2_prompt_mode
     return recipe
 
 

@@ -168,6 +168,8 @@ def pad_vk_mm_fwd(a, b, compute_dtype: torch.dtype, output_dtype: torch.dtype):
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (B * H * triton.cdiv(C, META["BLOCK_SIZE_C"]),)
     if compute_dtype == torch.float and output_dtype == torch.float:
+        if B == 0 or H == 0 or C == 0:
+            return c
         pad_vk_mm_fwd_kernel_fp32_fp32[grid](
             a,
             b,
@@ -188,7 +190,7 @@ def pad_vk_mm_fwd(a, b, compute_dtype: torch.dtype, output_dtype: torch.dtype):
             c.stride(-3),
             c.stride(-2),
             c.stride(-1),  #
-            BLOCK_SIZE_C1=triton.next_power_of_2(C),
+            BLOCK_SIZE_C1=max(16, triton.next_power_of_2(C)),
         )
     else:
         raise NotImplementedError()

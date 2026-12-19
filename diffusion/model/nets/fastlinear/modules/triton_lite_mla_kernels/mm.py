@@ -14,6 +14,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import math
+
 import torch
 import triton
 import triton.language as tl
@@ -191,28 +193,33 @@ def matmul_kernel(
 
 def matmul(a: torch.Tensor, b: torch.Tensor, compute_dtype: torch.dtype, output_dtype: torch.dtype) -> torch.Tensor:
     # Check constraints.
+    assert a.dim() >= 1 and b.dim() == 2
     assert a.shape[-1] == b.shape[0], "Incompatible dimensions"
-    M = torch.prod(torch.tensor(a.shape[:-1])).item()
+    M = math.prod(a.shape[:-1])
     K, N = b.shape
     if a.dtype == b.dtype == compute_dtype == output_dtype:
         return a @ b
     # Allocates output.
     c = torch.empty(a.shape[:-1] + (N,), device=a.device, dtype=output_dtype)
+    if M == 0 or N == 0:
+        return c
+    a_2d = a.reshape(M, K)
+    c_2d = c.view(M, N)
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (triton.cdiv(M, META["BLOCK_SIZE_M"]) * triton.cdiv(N, META["BLOCK_SIZE_N"]),)
     matmul_kernel[grid](
-        a,
+        a_2d,
         b,
-        c,  #
+        c_2d,  #
         M,
         N,
         K,  #
-        a.stride(-2),
-        a.stride(-1),  #
+        a_2d.stride(0),
+        a_2d.stride(1),  #
         b.stride(0),
         b.stride(1),  #
-        c.stride(-2),
-        c.stride(-1),  #
+        c_2d.stride(0),
+        c_2d.stride(1),  #
         compute_dtype=get_tl_dtype_from_torch_dtype(compute_dtype),
     )
     return c

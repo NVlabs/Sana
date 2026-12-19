@@ -187,6 +187,8 @@ def vk_q_mm_divide_fwd(
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (B * H * triton.cdiv(N, META["BLOCK_SIZE_N"]),)
     if compute_dtype == torch.float:
+        if B == 0 or N == 0 or H == 0 or D == 0:
+            return c, c_mid
         vk_q_mm_divide_fwd_kernel_fp32[grid](
             a,
             b,
@@ -213,7 +215,7 @@ def vk_q_mm_divide_fwd(
             c_mid.stride(2),
             c_mid.stride(3),  #
             eps,
-            BLOCK_SIZE_C1=triton.next_power_of_2(D),
+            BLOCK_SIZE_C1=max(16, triton.next_power_of_2(D)),
         )
     else:
         raise NotImplementedError()

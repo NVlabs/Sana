@@ -16,13 +16,13 @@
 
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from .nn.act import build_act, get_act_name
 from .nn.conv import ConvLayer
-from .nn.norm import build_norm, get_norm_name
-from .triton_mb_conv_pre_glu_kernels.depthwise_conv_fwd import depthwise_conv_fwd
+from .nn.norm import get_norm_name
 from .triton_mb_conv_pre_glu_kernels.linear_glu_fwd import linear_glu_fwd
-from .utils.model import get_same_padding, val2tuple
+from .utils.model import val2tuple
 
 
 class TritonMBConvPreGLU(nn.Module):
@@ -84,12 +84,20 @@ class TritonMBConvPreGLU(nn.Module):
         )
 
     def forward(self, x: torch.Tensor, HW=None) -> torch.Tensor:
-        C = x.shape[2]
-        # x = self.inverted_conv(x)
-        # x, gate = torch.chunk(x, 2, dim=1)
-        # gate = self.glu_act(gate)
-        # x = x * gate
-        x = linear_glu_fwd(x, self.inverted_conv.conv.weight[:, :, 0, 0], self.inverted_conv.conv.bias)
+        w = self.inverted_conv.conv.weight[:, :, 0, 0]
+        b = self.inverted_conv.conv.bias
+        if torch.is_grad_enabled() and (x.requires_grad or w.requires_grad or (b is not None and b.requires_grad)):
+            x = F.linear(x, w, b)
+            x, gate = torch.chunk(x, 2, dim=-1)
+            x = x * self.glu_act(gate)
+        else:
+            if torch.is_autocast_enabled():
+                autocast_dtype = torch.get_autocast_gpu_dtype()
+                x = x.to(autocast_dtype)
+                w = w.to(autocast_dtype)
+                if b is not None:
+                    b = b.to(autocast_dtype)
+            x = linear_glu_fwd(x, w, b)
 
         B, N, D = x.shape
         if HW is None:
@@ -106,7 +114,7 @@ class TritonMBConvPreGLU(nn.Module):
         x = self.depth_conv(x)
         x = self.point_conv(x)
 
-        x = x.reshape(B, C, N).permute(0, 2, 1)
+        x = x.flatten(2).transpose(1, 2)
         return x
 
     @property

@@ -110,6 +110,7 @@ class TritonLiteMLA(nn.Module):
         use_bias=False,
     ):
         super().__init__()
+        assert dim % num_heads == 0, f"dim ({dim}) must be divisible by num_heads ({num_heads})"
         self.dim, self.num_heads, self.head_dim, self.eps = dim, num_heads, dim // num_heads, eps
         if use_bias:
             raise NotImplementedError(f"use_bias is not supported for TritonLiteMLA")
@@ -125,7 +126,7 @@ class TritonLiteMLA(nn.Module):
     def module_str(self) -> str:
         _str = type(self).__name__ + "("
         eps = f"{self.eps:.1E}"
-        _str += f"i={self.in_dim},o={self.out_dim},h={self.heads},d={self.dim},eps={eps}"
+        _str += f"i={self.dim},o={self.dim},h={self.num_heads},d={self.head_dim},eps={eps})"
         return _str
 
     def __repr__(self):

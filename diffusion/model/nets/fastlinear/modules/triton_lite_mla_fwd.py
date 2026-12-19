@@ -14,6 +14,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from typing import Optional
+
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -30,11 +32,20 @@ class TritonLiteMLAFwdFunction(torch.autograd.Function):
         x: torch.Tensor,
         qkv_weight: torch.Tensor,
         proj_weight: torch.Tensor,
-        proj_bias: torch.Tensor,
+        proj_bias: Optional[torch.Tensor],
         num_heads: int,
         head_dim: int,
         eps: float,
     ) -> torch.Tensor:
+        ctx.x_dtype, ctx.qkv_weight_dtype, ctx.proj_dtype = x.dtype, qkv_weight.dtype, proj_weight.dtype
+        ctx.proj_bias_dtype = proj_bias.dtype if proj_bias is not None else None
+        if torch.is_autocast_enabled():
+            autocast_dtype = torch.get_autocast_gpu_dtype()
+            x = x.to(autocast_dtype)
+            qkv_weight = qkv_weight.to(autocast_dtype)
+            proj_weight = proj_weight.to(autocast_dtype)
+            if proj_bias is not None:
+                proj_bias = proj_bias.to(autocast_dtype)
         B, N, C = x.shape
         qkv, relu_mask = linear_relu_fwd(x, qkv_weight)  # .view(B, N, 3, C) # B, N, 3, C
         qkv, relu_mask = qkv.view(B, N, 3, C), relu_mask.view(B, N, 3, C)
@@ -46,8 +57,11 @@ class TritonLiteMLAFwdFunction(torch.autograd.Function):
         proj_input, vk_q = vk_q_mm_divide_fwd(vk, q, eps, torch.float, x.dtype)
         proj_input = proj_input.view(B, N, C)
         y = F.linear(proj_input, proj_weight, proj_bias)
-        ctx.save_for_backward(x, qkv_weight, relu_mask, v, k, vk, q, vk_q, proj_input, proj_weight)
-        ctx.eps = eps
+        if ctx.needs_input_grad[0] or ctx.needs_input_grad[1] or ctx.needs_input_grad[2] or ctx.needs_input_grad[3]:
+            ctx.save_for_backward(x, qkv_weight, relu_mask, v, k, vk, q, vk_q, proj_input, proj_weight)
+            ctx.eps = eps
+        if torch.is_autocast_enabled() and torch.get_autocast_gpu_dtype() == torch.float16:
+            y = y.clip(-65504, 65504)
         return y
 
     @staticmethod
@@ -56,15 +70,24 @@ class TritonLiteMLAFwdFunction(torch.autograd.Function):
         B, N, H, C1 = vk_q.shape
         C = C1 - 1
 
-        grad_proj_weight = grad_y.reshape(-1, H * C).T @ proj_input.view(-1, H * C)
-        grad_proj_bias = grad_y.sum((0, 1))
-        #
-        grad_proj_input = grad_y @ proj_weight
-        grad_vk_q_numerator = grad_proj_input.view(B, N, H, C) / (vk_q[:, :, :, -1:] + ctx.eps)
-        grad_vk_q_denominator = (
-            -(grad_proj_input.view(B, N, H, C) * vk_q[:, :, :, :-1]).sum(-1, keepdim=True)
-            / (vk_q[:, :, :, -1:] + ctx.eps) ** 2
+        grad_y_cast = grad_y.to(proj_input.dtype)
+        grad_proj_weight = (
+            (grad_y_cast.reshape(-1, H * C).T @ proj_input.view(-1, H * C)).to(ctx.proj_dtype)
+            if ctx.needs_input_grad[2]
+            else None
         )
+        grad_proj_bias = (
+            grad_y.sum((0, 1)).to(ctx.proj_bias_dtype)
+            if ctx.needs_input_grad[3] and ctx.proj_bias_dtype is not None
+            else None
+        )
+        if not (ctx.needs_input_grad[0] or ctx.needs_input_grad[1]):
+            return None, None, grad_proj_weight, grad_proj_bias, None, None, None
+        #
+        grad_proj_input = (grad_y_cast @ proj_weight).float()
+        denom = vk_q[:, :, :, -1:] + ctx.eps
+        grad_vk_q_numerator = grad_proj_input.view(B, N, H, C) / denom
+        grad_vk_q_denominator = -(grad_vk_q_numerator * vk_q[:, :, :, :-1]).sum(-1, keepdim=True) / denom
         grad_vk_q = torch.cat([grad_vk_q_numerator, grad_vk_q_denominator], dim=-1)
 
         grad_q = (grad_vk_q.permute(0, 2, 1, 3) @ vk).permute(0, 2, 1, 3)
@@ -76,8 +99,12 @@ class TritonLiteMLAFwdFunction(torch.autograd.Function):
         grad_k.mul_(relu_mask[:, :, 1].view(B, N, H, C))
 
         grad_qkv = torch.stack([grad_q, grad_k, grad_v], dim=2).view(B, N, 3 * H * C).to(x.dtype)
-        grad_qkv_weight = grad_qkv.view(B * N, 3 * H * C).T @ x.view(B * N, H * C)
-        grad_x = grad_qkv @ qkv_weight
+        grad_qkv_weight = (
+            (grad_qkv.view(B * N, 3 * H * C).T @ x.reshape(B * N, H * C)).to(ctx.qkv_weight_dtype)
+            if ctx.needs_input_grad[1]
+            else None
+        )
+        grad_x = (grad_qkv @ qkv_weight).to(ctx.x_dtype) if ctx.needs_input_grad[0] else None
 
         return grad_x, grad_qkv_weight, grad_proj_weight, grad_proj_bias, None, None, None
 
@@ -91,6 +118,7 @@ class TritonLiteMLAFwd(nn.Module):
         use_bias=False,
     ):
         super().__init__()
+        assert dim % num_heads == 0, f"dim ({dim}) must be divisible by num_heads ({num_heads})"
         self.dim, self.num_heads, self.head_dim, self.eps = dim, num_heads, dim // num_heads, eps
         if use_bias:
             raise NotImplementedError(f"use_bias is not supported for TritonLiteMLA")
@@ -106,7 +134,7 @@ class TritonLiteMLAFwd(nn.Module):
     def module_str(self) -> str:
         _str = type(self).__name__ + "("
         eps = f"{self.eps:.1E}"
-        _str += f"i={self.in_dim},o={self.out_dim},h={self.heads},d={self.dim},eps={eps}"
+        _str += f"i={self.dim},o={self.dim},h={self.num_heads},d={self.head_dim},eps={eps})"
         return _str
 
     def __repr__(self):

@@ -295,11 +295,11 @@ class SanaControlNetPipeline(nn.Module):
                     thickness=sketch_thickness,
                 )
 
-                control_signal = transform_control_signal(control_signal, hw).to(self.device).to(self.weight_dtype)
+                control_signal = transform_control_signal(control_signal, hw).to(self.device).to(self.vae_dtype)
 
                 control_signal_latent = vae_encode(
                     self.config.vae.vae_type, self.vae, control_signal, self.config.vae.sample_posterior, self.device
-                )
+                ).to(self.weight_dtype)
 
                 model_kwargs = dict(
                     data_info={"img_hw": hw, "aspect_ratio": ar, "control_signal": control_signal_latent},

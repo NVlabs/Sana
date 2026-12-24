@@ -125,9 +125,9 @@ class LTXFlowEuler(FlowEuler):
         timesteps, num_inference_steps = retrieve_timesteps(self.scheduler, steps, device, None)
         do_classifier_free_guidance = self.cfg_scale > 1
 
-        condition_frame_info = self.model_kwargs["data_info"].pop(
-            "condition_frame_info", {}
-        )  # {frame_idx: frame_weight}
+        model_kwargs = dict(self.model_kwargs or {})
+        model_kwargs["data_info"] = dict(model_kwargs.get("data_info") or {})
+        condition_frame_info = model_kwargs["data_info"].pop("condition_frame_info", {})
         condition_mask = torch.zeros_like(latents, dtype=torch.float32)  # 1,C,F,H,W
         image_cond_noise_scale = 0.0
         for frame_idx, frame_weight in condition_frame_info.items():
@@ -158,7 +158,7 @@ class LTXFlowEuler(FlowEuler):
                 # timestep[:, 0, 0, 0, 0], # b
                 timestep[:, :1, :, 0, 0],  # b,c,f,h,w -> b,1,f
                 prompt_embeds,
-                **self.model_kwargs,
+                **model_kwargs,
             )  # b,c,f,h,w
 
             if isinstance(noise_pred, Transformer2DModelOutput):

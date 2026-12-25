@@ -715,7 +715,6 @@ def main(cfg: SanaVideoCamCtrlConfig) -> None:
                 model_kwargs["frame_valid_mask"] = frame_valid_mask
 
             with accelerator.accumulate(model):
-                optimizer.zero_grad(set_to_none=True)
                 loss_term = train_diffusion.training_losses(
                     model,
                     clean_images,
@@ -743,6 +742,7 @@ def main(cfg: SanaVideoCamCtrlConfig) -> None:
                     accelerator.clip_grad_norm_(model.parameters(), config.train.gradient_clip)
                 optimizer.step()
                 lr_scheduler.step()
+                optimizer.zero_grad(set_to_none=True)
 
             logs = {config.loss_report_name: accelerator.gather(loss.detach()).mean().item()}
             log_buffer.update(logs)

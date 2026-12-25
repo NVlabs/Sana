@@ -246,7 +246,7 @@ class SanaInference(SanaConfig):
     ablation_key: Optional[str] = field(default=None, metadata={"choices": ["step", "cfg_scale", "pag_scale"]})
     if_save_dirname: bool = field(
         default=False,
-        metadata={"help": "if save img save dir name at wor_dir/metrics/tmp_time.time().txt for metric testing"},
+        metadata={"help": "if save img save dir name at work_dir/metrics/tmp_time.time().txt for metric testing"},
     )
 
 

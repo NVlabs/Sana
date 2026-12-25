@@ -136,8 +136,9 @@ def resize_and_crop_tensor(samples: torch.Tensor, new_width: int, new_height: in
     # Check if resizing is needed
     if orig_height != new_height or orig_width != new_width:
         ratio = max(new_height / orig_height, new_width / orig_width)
-        resized_width = int(orig_width * ratio)
-        resized_height = int(orig_height * ratio)
+        # int() can land one pixel short of the target, e.g. int(832 * (960 / 832)) == 959
+        resized_width = max(int(orig_width * ratio), new_width)
+        resized_height = max(int(orig_height * ratio), new_height)
 
         # Resize
         samples = F.interpolate(samples, size=(resized_height, resized_width), mode="bilinear", align_corners=False)

@@ -125,7 +125,7 @@ class TritonLiteMLA(nn.Module):
     def module_str(self) -> str:
         _str = type(self).__name__ + "("
         eps = f"{self.eps:.1E}"
-        _str += f"i={self.in_dim},o={self.out_dim},h={self.heads},d={self.dim},eps={eps}"
+        _str += f"i={self.dim},o={self.dim},h={self.num_heads},d={self.head_dim},eps={eps})"
         return _str
 
     def __repr__(self):

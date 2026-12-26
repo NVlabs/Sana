@@ -189,7 +189,7 @@ def linear_glu_fwd_kernel(
     accumulator += bias
     accumulator_1 += bias_1
 
-    y = accumulator * accumulator_1 * tl.sigmoid(accumulator_1).to(y_ptr.dtype.element_ty)
+    y = (accumulator * accumulator_1 * tl.sigmoid(accumulator_1)).to(y_ptr.dtype.element_ty)
 
     # -----------------------------------------------------------
     # Write back the block of the output matrix C with masks.
@@ -217,6 +217,7 @@ def linear_glu_fwd(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor) ->
 
     # Allocates output.
     y = torch.empty(x.shape[:-1] + (N,), device=x.device, dtype=x.dtype)
+    x = x.reshape(-1, K)
     # 1D launch kernel where each block gets its own program.
     grid = lambda META: (triton.cdiv(M, META["BLOCK_SIZE_M"]) * triton.cdiv(N, META["BLOCK_SIZE_N"]),)
     if x.dtype == weight.dtype == bias.dtype:

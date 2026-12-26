@@ -508,17 +508,19 @@ def sol_attn(
             raise ValueError("kv_splits=2/4 is currently available on SM90 only")
         from .triton_ref import sol_attn as triton_sol_attn
 
-        return triton_sol_attn(
-            q,
-            k,
-            v,
-            scale=scale,
-            tau=tau,
-            thresh_type=thresh_type,
-            sink_tokens=sink_tokens,
-            sink_start=sink_start,
-            exact_block_mask=exact_block_mask,
-        )
+        # Triton launches on the current device, not on q's.
+        with torch.cuda.device(q.device):
+            return triton_sol_attn(
+                q,
+                k,
+                v,
+                scale=scale,
+                tau=tau,
+                thresh_type=thresh_type,
+                sink_tokens=sink_tokens,
+                sink_start=sink_start,
+                exact_block_mask=exact_block_mask,
+            )
 
     _validate_cute(arch, q.shape[1], kv_splits)
     return _sol_attn_cute(

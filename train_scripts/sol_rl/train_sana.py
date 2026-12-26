@@ -388,7 +388,8 @@ def eval_fn(
         time.sleep(0)
         rewards, _ = rewards_future.result()
         for key, value in rewards.items():
-            all_rewards[key].extend(value)
+            rewards_tensor = torch.as_tensor(value, device=device).float()
+            all_rewards[key].extend(gather_tensor_to_all(rewards_tensor, world_size).numpy())
 
     final_rewards = {k: np.array([x.cpu() if torch.is_tensor(x) else x for x in v]) for k, v in all_rewards.items()}
     if is_main_process(rank) and final_rewards:

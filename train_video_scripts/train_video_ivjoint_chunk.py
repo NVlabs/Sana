@@ -620,7 +620,6 @@ def train(
 
             with accelerator.accumulate(model):
                 # Predict the noise residual
-                optimizer.zero_grad()
                 loss_term = train_diffusion.training_losses(
                     model,
                     clean_images,
@@ -639,6 +638,7 @@ def train(
 
                 optimizer.step()
                 lr_scheduler.step()
+                optimizer.zero_grad()
                 accelerator.wait_for_everyone()
                 model_time_all += time.time() - model_time_start
 

@@ -90,7 +90,7 @@ class MBConvPreGLU(nn.Module):
         x = self.depth_conv(x)
         x = self.point_conv(x)
 
-        x = x.reshape(B, C, N).permute(0, 2, 1)
+        x = x.flatten(2).transpose(1, 2)
         return x
 
     @property

@@ -55,7 +55,8 @@ class CustomAutotuner(Autotuner):
             for name in self.arg_names:
                 if name in all_args:
                     _args.append(all_args[name])
-            key = [_args[i] for i in self.key_idx]
+            keys = self.keys if hasattr(self, "keys") else [self.arg_names[i] for i in self.key_idx]
+            key = [all_args[k] for k in keys]
             for arg in _args:
                 if hasattr(arg, "dtype"):
                     key.append(str(arg.dtype))

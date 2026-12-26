@@ -84,7 +84,6 @@ class TritonMBConvPreGLU(nn.Module):
         )
 
     def forward(self, x: torch.Tensor, HW=None) -> torch.Tensor:
-        C = x.shape[2]
         # x = self.inverted_conv(x)
         # x, gate = torch.chunk(x, 2, dim=1)
         # gate = self.glu_act(gate)
@@ -106,7 +105,7 @@ class TritonMBConvPreGLU(nn.Module):
         x = self.depth_conv(x)
         x = self.point_conv(x)
 
-        x = x.reshape(B, C, N).permute(0, 2, 1)
+        x = x.flatten(2).transpose(1, 2)
         return x
 
     @property

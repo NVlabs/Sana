@@ -157,7 +157,7 @@ def parse_args():
     parser.add_argument(
         "--if_save_dirname",
         action="store_true",
-        help="if save img save dir name at wor_dir/metrics/tmp_time.time().txt for metric testing",
+        help="if save img save dir name at work_dir/metrics/tmp_time.time().txt for metric testing",
     )
 
     args = parser.parse_args()

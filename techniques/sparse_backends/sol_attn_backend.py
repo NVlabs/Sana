@@ -312,7 +312,9 @@ def _use_dense_layer() -> bool:
     _SOL_STATS["dispatch_calls"] += 1
     layer = _SOL_CTX.layer
     _SOL_CTX.layer += 1
-    dense = _SOL_CTX.step < _SOL_CTX.dense_steps or layer in _SOL_CTX.dense_layers
+    # step is -1 until the first sol_attn_begin_forward(); count that as step 0
+    # so dense_steps=0 never forces dense.
+    dense = max(_SOL_CTX.step, 0) < _SOL_CTX.dense_steps or layer in _SOL_CTX.dense_layers
     if dense:
         _SOL_STATS["dense_guard_calls"] += 1
     return dense

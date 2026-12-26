@@ -23,6 +23,8 @@ import paths
 
 paths.setup()
 
+import functools
+
 import torch
 
 
@@ -69,6 +71,7 @@ def apply_cache(transformer, threshold: float = 0.08) -> None:
         return
     original = transformer.forward
 
+    @functools.wraps(original)
     def forward(*args, **kwargs):
         with transformer.cache_context("denoise"):
             return original(*args, **kwargs)

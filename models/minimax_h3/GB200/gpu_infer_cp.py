@@ -19,6 +19,7 @@ agree on everything outside the sharded region without any broadcast.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import os
 import platform
@@ -91,6 +92,7 @@ def instrument(module: torch.nn.Module, timer: GpuTimer, method: str = "forward"
     original = getattr(module, method)
     device = _module_device(module)
 
+    @functools.wraps(original)
     def wrapped(*args, **kwargs):
         with timer.span(device):
             return original(*args, **kwargs)
@@ -114,6 +116,7 @@ def probe_sequence_length(transformer, out: dict) -> None:
     """
     original = transformer.rope.forward
 
+    @functools.wraps(original)
     def wrapped(position_ids, *args, **kwargs):
         out.setdefault("packed_sequence_length", int(position_ids.shape[0]))
         return original(position_ids, *args, **kwargs)

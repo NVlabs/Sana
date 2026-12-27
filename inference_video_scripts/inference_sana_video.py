@@ -638,7 +638,7 @@ if __name__ == "__main__":
         total_items = all_items[: max(0, args.sample_nums)]
         start_idx = max(0, args.start_index)
         end_idx = min(len(total_items), args.end_index)
-        items = total_items[start_idx:end_idx]
+        items = {key: data_dict[key]["prompt"] for key in total_items[start_idx:end_idx]}
         original_indices = list(range(start_idx, end_idx))
     else:
         with open(args.txt_file) as f:

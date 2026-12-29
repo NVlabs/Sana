@@ -416,7 +416,7 @@ if __name__ == "__main__":
             print(f"blend image and mask with alpha: {args.blend_alpha}")
             sample = sample * (1 - args.blend_alpha) + control_signal * args.blend_alpha
 
-        save_file_name = f"{idx}_{item['prompt'][:100]}.jpg"
+        save_file_name = f"{idx}_{item['prompt'][:100]}.jpg".replace("/", "_")
         save_path = os.path.join(save_root, save_file_name)
         save_image(sample, save_path, nrow=1, normalize=True, value_range=(-1, 1))
 

@@ -49,6 +49,8 @@ def parse_args():
         help=("Wandb Project Name"),
     )
     args = parser.parse_args()
+    if args.sample_nums < 1 or args.sample_per_prompt < 1:
+        parser.error("--sample_nums and --sample_per_prompt must be positive")
     return args
 
 
@@ -63,9 +65,9 @@ def main():
 
     total_scores = 0
     count = 0
-    for k, v in tqdm(
-        prompt_json.items(), desc=f"ImageReward {args.sample_per_prompt} images / prompt: {args.exp_name}"
-    ):
+    # Match the prompt prefix used by scripts/inference_image_reward.py.
+    prompts = list(prompt_json.items())[:sample_nums]
+    for k, v in tqdm(prompts, desc=f"ImageReward {args.sample_per_prompt} images / prompt: {args.exp_name}"):
         for i in range(args.sample_per_prompt):
             img_path = os.path.join(args.img_path, args.exp_name, f"{k}_{i}.jpg")
             score = model.score(v["prompt"], img_path)

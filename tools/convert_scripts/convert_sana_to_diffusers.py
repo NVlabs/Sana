@@ -16,7 +16,7 @@ from diffusers import (
     SanaTransformer2DModel,
     SCMScheduler,
 )
-from diffusers.models.modeling_utils import load_model_dict_into_meta
+from diffusers.models.model_loading_utils import load_model_dict_into_meta
 from diffusers.utils.import_utils import is_accelerate_available
 from huggingface_hub import hf_hub_download, snapshot_download
 from termcolor import colored
@@ -25,10 +25,10 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 CTX = init_empty_weights if is_accelerate_available else nullcontext
 
 ckpt_ids = [
-    "Efficient-Large-Model/Sana_Sprint_1.6B_1024px/checkpoints/Sana_Sprint_1.6B_1024px.pth"
-    "Efficient-Large-Model/Sana_Sprint_0.6B_1024px/checkpoints/Sana_Sprint_0.6B_1024px.pth"
-    "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_teacher/checkpoints/Sana_Sprint_1.6B_1024px_teacher.pth"
-    "Efficient-Large-Model/Sana_Sprint_0.6B_1024px_teacher/checkpoints/Sana_Sprint_0.6B_1024px_teacher.pth"
+    "Efficient-Large-Model/Sana_Sprint_1.6B_1024px/checkpoints/Sana_Sprint_1.6B_1024px.pth",
+    "Efficient-Large-Model/Sana_Sprint_0.6B_1024px/checkpoints/Sana_Sprint_0.6B_1024px.pth",
+    "Efficient-Large-Model/Sana_Sprint_1.6B_1024px_teacher/checkpoints/Sana_Sprint_1.6B_1024px_teacher.pth",
+    "Efficient-Large-Model/Sana_Sprint_0.6B_1024px_teacher/checkpoints/Sana_Sprint_0.6B_1024px_teacher.pth",
     "Efficient-Large-Model/SANA1.5_4.8B_1024px/checkpoints/SANA1.5_4.8B_1024px.pth",
     "Efficient-Large-Model/SANA1.5_1.6B_1024px/checkpoints/SANA1.5_1.6B_1024px.pth",
     "Efficient-Large-Model/Sana_1600M_4Kpx_BF16/checkpoints/Sana_1600M_4Kpx_BF16.pth",
@@ -130,7 +130,7 @@ def main(args):
         layer_num = 20
     elif args.model_type in ["SanaMS_600M_P1_D28", "SanaSprint_600M_P1_D28", "SanaSprint_600M_1024px_teacher"]:
         layer_num = 28
-    elif args.model_type == "SanaMS_4800M_P1_D60":
+    elif args.model_type == "SanaMS1.5_4800M_P1_D60":
         layer_num = 60
     else:
         raise ValueError(f"{args.model_type} is not supported.")

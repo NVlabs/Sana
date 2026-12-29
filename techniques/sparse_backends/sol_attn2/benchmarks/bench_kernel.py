@@ -137,6 +137,7 @@ def run_benchmark(args):
         mod_perm = sm103.load_perm()
         mod_k64 = sm103.load_k64bar()
         if args.audit_sass:
+            audit_zero_spill(mod.__file__, "SM103_CORE")
             audit_zero_spill(mod_perm.__file__, "SM103_CORE_PERM")
             audit_zero_spill(mod_k64.__file__, "SM103_K64_PERM")
 
@@ -151,6 +152,10 @@ def run_benchmark(args):
             ed = (b["ec"][:, skip:].sum(dtype=torch.int32).item() - cnt_q * sink) / (cnt_q * (b["NB64"] - sink))
 
         sink = (prefix + 63) // 64
+        prep_ms = cuda_median_ms(
+            lambda: sm103.api._prepare(mod, q, k, v, prefix, bufs=b, fresh_o=False),
+            warmup=args.warmup, iters=args.iters,
+        )
         core_ms = cuda_median_ms(
             lambda: sm103.runtime.run_core(mod, b, 64 * sink, beta, True, False),
             warmup=args.warmup, iters=args.iters,
@@ -161,12 +166,13 @@ def run_benchmark(args):
         result.update(
             beta=round(beta, 4),
             exact_density=round(ed, 5),
+            sparse_prep_ms=round(prep_ms, 4),
             sparse_core_ms=round(core_ms, 4),
             sparse_forward_ms=round(fwd_ms, 4),
             speedup_vs_dense=round(dense_ms / fwd_ms, 2),
         )
         print(
-            f"  Sol-Attn2 Sparse (ed={ed * 100:.2f}%): core={core_ms:.3f} ms | "
+            f"  Sol-Attn2 Sparse (ed={ed * 100:.2f}%): prep={prep_ms:.3f} ms | core={core_ms:.3f} ms | "
             f"forward={fwd_ms:.3f} ms ({dense_ms / fwd_ms:.2f}x vs Dense)"
         )
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import math
 from statistics import fmean
 import sys
 import time
@@ -69,6 +70,12 @@ def _prefix_backfill(q, k, v, out, prefix: int):
     return out
 
 
+def _feedback_update_beta(beta: float, ed: float, goal: float, gain: float = 0.85) -> float:
+    """Proportional log-density feedback step for async cross-step beta control."""
+    ratio = max(float(ed), 1e-4) / max(float(goal), 1e-4)
+    return max(-4.0, min(8.0, float(beta) + float(gain) * math.log(ratio)))
+
+
 class SolAttn2H3Operator:
     """Per-trajectory MiniMax-H3 attention operator for Sol-Attn2 4-bit Blackwell kernels.
 
@@ -79,12 +86,15 @@ class SolAttn2H3Operator:
       - ``k64bar_flat`` : Online flat tcgen05 FP8 K64_bar self-refinement + FusedPerm (SM103a)
       - ``k64bar_hier`` : Online hierarchical K256->K64 self-refinement + FusedPerm (SM103a)
 
-    Supports both:
-      - Exact calibrated density (``target_density is not None``, binary-searching ``beta`` per call)
-      - Fixed ``beta`` (``target_density is None``, zero calibration overhead for deployment)
+    Calibration modes (``calibration``):
+      - ``feedback`` (default): 1-pass per layer with async GPU density accumulation and
+        step-boundary beta updates (0 per-layer CPU-GPU syncs on SM103a).
+      - ``bisect``   : exact 18-step per-call binary search on ``beta`` (offline evaluation).
+      - ``fixed``    : fixed ``fixed_beta`` with zero density-control overhead.
     """
 
     VALID_ARMS = ("dense_4bit", "raster", "cube444", "k64bar_flat", "k64bar_hier")
+    VALID_CALIBRATIONS = ("feedback", "bisect", "fixed")
 
     def __init__(
         self,
@@ -94,6 +104,10 @@ class SolAttn2H3Operator:
         total_calls: int = 49,
         target_density: float | None = 0.20,
         fixed_beta: float = 1.35,
+        calibration: str = "feedback",
+        feedback_gain: float = 0.85,
+        prefix_bf16: bool | None = None,
+        profile_reorder: bool = False,
         schedule: str = "front",
         refresh_mode: str = "ev4",
         alpha_q: float = 0.25,
@@ -104,12 +118,19 @@ class SolAttn2H3Operator:
     ):
         if arm not in self.VALID_ARMS:
             raise ValueError(f"Unknown Sol-Attn2 H3 arm '{arm}'; expected one of {self.VALID_ARMS}")
+        if calibration not in self.VALID_CALIBRATIONS:
+            raise ValueError(
+                f"Unknown calibration mode '{calibration}'; expected one of {self.VALID_CALIBRATIONS}"
+            )
         self._sol = _import_sol_attn2()
         self.arm = arm
         self.dense_calls = dense_calls
         self.total_calls = total_calls
-        self.target_density = None if arm == "dense_4bit" else target_density
+        self.calibration = "fixed" if (arm == "dense_4bit" or target_density is None) else calibration
+        self.target_density = None if self.calibration == "fixed" else target_density
         self.fixed_beta = float(fixed_beta)
+        self.feedback_gain = float(feedback_gain)
+        self.profile_reorder = bool(profile_reorder)
         self.schedule = schedule
         self.refresh_calls = make_refresh_calls(refresh_mode, dense_calls=dense_calls, total_calls=total_calls)
         self.alpha_q = float(alpha_q)
@@ -133,6 +154,9 @@ class SolAttn2H3Operator:
 
         self.cap = torch.cuda.get_device_capability()
         self.backend = self._sol.get_backend()
+        # SM103a core runs prefix query tiles (2 * qm < sink_blks64) 100% Exact 4-bit in-core,
+        # eliminating the redundant BF16 prefix SDPA backfill by default.
+        self.prefix_bf16 = (self.cap != (10, 3)) if prefix_bf16 is None else bool(prefix_bf16)
         self.uses_perm = arm in ("cube444", "k64bar_flat", "k64bar_hier")
         if self.uses_perm and self.cap != (10, 3):
             raise RuntimeError(
@@ -141,13 +165,59 @@ class SolAttn2H3Operator:
 
         self._mod_perm = self.backend.load_perm() if self.uses_perm else None
         self._mod_plain = self.backend.load() if not self.uses_perm else None
-        if self.cap == (10, 3):
-            self.backend.api._anchors()
 
         self.states: dict[int, object] = {}
         self.perms: dict[int, torch.Tensor] = {}
         self.records: dict[tuple[int, int], tuple[float, float, float]] = {}
+        self._betas: dict[int, float] = {}
+        self._bufs: dict | None = None
+        self._ec_gpu: torch.Tensor | None = None
+        self._pending: list[tuple[int, int, float, float, int, int]] = []
+        self._pending_call: int | None = None
         self.reorder_s = 0.0
+
+    def clear_workspace(self):
+        """Release reusable scratch buffers (call before VAE decode if VRAM is tight)."""
+        self._flush_feedback()
+        self._bufs = None
+        self._ec_gpu = None
+
+    def _flush_feedback(self):
+        """Transfer accumulated per-step GPU block counts once at step boundary and update betas."""
+        if not self._pending:
+            return
+        n = len(self._pending)
+        totals = self._ec_gpu[:n].cpu().tolist()
+        for raw, (ci, layer, beta_used, goal, sink_offset, denom) in zip(totals, self._pending):
+            ed = float(raw - sink_offset) / float(denom) if denom > 0 else 1.0
+            self.records[(ci, layer)] = (ed, beta_used, goal)
+            self._betas[layer] = _feedback_update_beta(beta_used, ed, goal, self.feedback_gain)
+        self._pending.clear()
+        self._pending_call = None
+
+    def _queue_feedback(
+        self,
+        ec_gpu: torch.Tensor,
+        *,
+        skip: int,
+        sink: int,
+        count: int,
+        nb64: int,
+        call_index: int,
+        layer: int,
+        beta_used: float,
+        goal: float,
+    ):
+        slot = len(self._pending)
+        if self._ec_gpu is None or slot >= self._ec_gpu.numel() or self._ec_gpu.device != ec_gpu.device:
+            cap = max(64, (slot + 1) * 2)
+            new_buf = torch.empty((cap,), dtype=torch.int32, device=ec_gpu.device)
+            if self._ec_gpu is not None and slot > 0:
+                new_buf[:slot].copy_(self._ec_gpu[:slot])
+            self._ec_gpu = new_buf
+        torch.sum(ec_gpu[:, skip:], dim=(0, 1), dtype=torch.int32, out=self._ec_gpu[slot])
+        self._pending.append((call_index, layer, beta_used, goal, count * sink, count * (nb64 - sink)))
+        self._pending_call = call_index
 
     def _get_perm(self, q, k, *, prefix: int, layer: int, call_index: int) -> tuple[torch.Tensor | None, int]:
         if not self.uses_perm:
@@ -162,7 +232,7 @@ class SolAttn2H3Operator:
             return self.perms[layer], p_pin
 
         if call_index in self.refresh_calls or layer not in self.states:
-            ts = time.perf_counter()
+            ts = time.perf_counter() if self.profile_reorder else 0.0
             first = layer not in self.states
             if first:
                 st = self._sol.K64BarPermState(T, H, p_pin, device=q.device)
@@ -182,28 +252,73 @@ class SolAttn2H3Operator:
                     inertia=self.inertia,
                 )
             self.perms[layer] = pm
-            torch.cuda.synchronize()
-            self.reorder_s += time.perf_counter() - ts
+            if self.profile_reorder:
+                torch.cuda.synchronize()
+                self.reorder_s += time.perf_counter() - ts
         return self.perms[layer], p_pin
+
+    def _maybe_backfill(self, q, k, v, out, prefix: int):
+        return _prefix_backfill(q, k, v, out, prefix) if self.prefix_bf16 else out
 
     def __call__(self, q, k, v, *, prefix_tokens: int, layer: int, call_index: int):
         p = int(prefix_tokens)
+        if self._pending and self._pending_call != call_index:
+            self._flush_feedback()
+
         if self.arm == "dense_4bit":
+            if self.cap == (10, 3):
+                tk = k.size(1)
+                b = self.backend.api._prepare(self._mod_plain, q, k, v, tk, bufs=self._bufs, fresh_o=True)
+                self._bufs = b
+                self.backend.runtime.run_core(self._mod_plain, b, ((tk + 63) // 64) * 64, 0.0, True, False)
+                return self._maybe_backfill(q, k, v, b["o"], p)
             out = self._sol.attention(q, k, v, 0.0, prefix=k.size(1))
-            return _prefix_backfill(q, k, v, out, p)
+            return self._maybe_backfill(q, k, v, out, p)
 
         perm, p_pin = self._get_perm(q, k, prefix=p, layer=layer, call_index=call_index)
 
         if self.targets is None:
+            if self.cap == (10, 3):
+                mod = self._mod_perm if self.uses_perm else self._mod_plain
+                b = self.backend.api._prepare(
+                    mod, q, k, v, p, perm=perm, p_pin=p_pin, bufs=self._bufs, fresh_o=True
+                )
+                self._bufs = b
+                sink = (p + 63) // 64
+                self.backend.runtime.run_core(
+                    mod, b, 64 * sink, self.fixed_beta, True, False, perm=perm, p_pin=p_pin
+                )
+                return self._maybe_backfill(q, k, v, b["o"], p)
             out = self._sol.attention(q, k, v, self.fixed_beta, prefix=p, perm=perm, p_pin=p_pin)
-            return _prefix_backfill(q, k, v, out, p)
+            return self._maybe_backfill(q, k, v, out, p)
 
         goal = self.targets[min(len(self.targets) - 1, max(0, call_index - self.dense_calls))]
         if self.cap == (10, 3):
             mod = self._mod_perm if self.uses_perm else self._mod_plain
-            b = self.backend.api._prepare(mod, q, k, v, p, perm=perm, p_pin=p_pin)
+            b = self.backend.api._prepare(
+                mod, q, k, v, p, perm=perm, p_pin=p_pin, bufs=self._bufs, fresh_o=True
+            )
+            self._bufs = b
             sink, skip = (p + 63) // 64, (p + 127) // 128
             count = q.size(2) * (b["NQ"] - skip)
+
+            if self.calibration == "feedback":
+                beta = self._betas.get(layer, self.fixed_beta)
+                self.backend.runtime.run_core(
+                    mod, b, 64 * sink, beta, True, False, perm=perm, p_pin=p_pin
+                )
+                self._queue_feedback(
+                    b["ec"],
+                    skip=skip,
+                    sink=sink,
+                    count=count,
+                    nb64=b["NB64"],
+                    call_index=call_index,
+                    layer=layer,
+                    beta_used=beta,
+                    goal=goal,
+                )
+                return self._maybe_backfill(q, k, v, b["o"], p)
 
             def run(z: float):
                 self.backend.runtime.run_core(mod, b, 64 * sink, z, True, False, perm=perm, p_pin=p_pin)
@@ -225,12 +340,21 @@ class SolAttn2H3Operator:
                     hi = mid
             run(best[1])
             self.records[(call_index, layer)] = (frac(), best[1], goal)
-            return _prefix_backfill(q, k, v, b["o"], p)
+            return self._maybe_backfill(q, k, v, b["o"], p)
 
-        # SM120a exact density calibration path
+        # SM120a calibration path
         from sol_attn2.sm120.fixed import unpack
 
         prep = self.backend.api.prepare(q, k, v)
+        if self.calibration == "feedback":
+            beta = self._betas.get(layer, self.fixed_beta)
+            out, st = self.backend.attention(q, k, v, beta, prefix=p, return_state=True)
+            mask = unpack(st.words, (prep.tk + 63) // 64)
+            ed = float(mask.sum().item()) / float(mask.numel())
+            self.records[(call_index, layer)] = (ed, beta, goal)
+            self._betas[layer] = _feedback_update_beta(beta, ed, goal, self.feedback_gain)
+            return self._maybe_backfill(q, k, v, out, p)
+
         lo, hi, best = -8.0, 16.0, (1.0, self.fixed_beta, 0.0)
         for _ in range(18):
             mid = 0.5 * (lo + hi)
@@ -246,9 +370,10 @@ class SolAttn2H3Operator:
                 hi = mid
         out = self.backend.attention(q, k, v, best[1], prefix=p)
         self.records[(call_index, layer)] = (best[2], best[1], goal)
-        return _prefix_backfill(q, k, v, out, p)
+        return self._maybe_backfill(q, k, v, out, p)
 
     def summary(self) -> dict:
+        self._flush_feedback()
         if not self.records:
             return dict(calls=0, reorder_s=round(self.reorder_s, 3))
         eds = [v[0] for v in self.records.values()]
@@ -328,5 +453,7 @@ def install_h3_hooks(pipe, op, *, dense_calls: int = 10, dense_layers: int = 2, 
         handle.remove()
         for i, blk in enumerate(blocks):
             blk.attn.processor = orig[i]
+        if op is not None and hasattr(op, "clear_workspace"):
+            op.clear_workspace()
 
     return state, restore

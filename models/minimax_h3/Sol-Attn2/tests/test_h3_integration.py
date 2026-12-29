@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from attention_hook import (  # noqa: E402
     SolAttn2H3Operator,
+    _feedback_update_beta,
     _prefix_backfill,
     clip_geometry,
     install_h3_hooks,
@@ -66,6 +67,38 @@ class TestMiniMaxH3SolAttn2(unittest.TestCase):
     def test_invalid_arm_rejected(self):
         with self.assertRaises(ValueError):
             SolAttn2H3Operator("not_a_real_arm")
+        with self.assertRaises(ValueError):
+            SolAttn2H3Operator("raster", calibration="not_a_mode")
+
+    def test_feedback_beta_controller_direction_and_clamping(self):
+        # Density above target -> raise beta; density below target -> lower beta.
+        self.assertGreater(_feedback_update_beta(1.0, ed=0.30, goal=0.20), 1.0)
+        self.assertLess(_feedback_update_beta(1.0, ed=0.10, goal=0.20), 1.0)
+        self.assertAlmostEqual(_feedback_update_beta(1.35, ed=0.20, goal=0.20), 1.35, places=6)
+        self.assertEqual(_feedback_update_beta(7.9, ed=0.90, goal=0.05), 8.0)
+        self.assertEqual(_feedback_update_beta(-3.9, ed=0.01, goal=0.90), -4.0)
+
+    def test_async_feedback_queue_and_flush_on_cpu(self):
+        op = object.__new__(SolAttn2H3Operator)
+        op._betas = {}
+        op._ec_gpu = None
+        op._pending = []
+        op._pending_call = None
+        op.records = {}
+        op.feedback_gain = 0.85
+        # 2 heads x 4 query tiles (skip=1), NB64=10, sink=2 -> count=6, denom=48, sink_offset=12
+        ec = torch.full((2, 4), 4, dtype=torch.int32)  # video sum = 2*3*4 = 24 -> ed = (24-12)/48 = 0.25
+        op._queue_feedback(
+            ec, skip=1, sink=2, count=6, nb64=10, call_index=10, layer=3, beta_used=1.0, goal=0.20
+        )
+        self.assertEqual(len(op._pending), 1)
+        op._flush_feedback()
+        self.assertEqual(len(op._pending), 0)
+        ed, b_used, goal = op.records[(10, 3)]
+        self.assertAlmostEqual(ed, 0.25, places=6)
+        self.assertEqual(b_used, 1.0)
+        self.assertEqual(goal, 0.20)
+        self.assertGreater(op._betas[3], 1.0)
 
     def test_install_and_restore_hooks_tracks_prefix_order(self):
         pipe = _FakePipe(n_layers=3)

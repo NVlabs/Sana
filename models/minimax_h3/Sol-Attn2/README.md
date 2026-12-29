@@ -6,8 +6,10 @@ Blackwell **Sol-Attn2** kernels in
 
 It provides:
 - `attention_hook.py`: Drop-in Diffusers attention processor (`SolAttn2H3Operator` + `install_h3_hooks`)
-  that separates text/audio prefix tokens from video tokens, runs 4-bit Sol-Attn2 with exact prefix
-  backfill, and supports both fixed-$\beta$ deployment and calibrated density schedules.
+  that separates text/audio prefix tokens from video tokens, runs 4-bit Sol-Attn2 with in-core exact
+  prefix attention on SM103a (or BF16 prefix backfill on SM120a / when `--prefix-backfill` is set),
+  and supports zero-sync async feedback (`--calibration feedback`), exact bisection (`bisect`), or
+  fixed-$\beta$ deployment.
 - `run_h3.py`: Reproducible end-to-end T2VA runner (5 s / 10 s / 14.4 s at `1344x768`) with FP32 VAE
   decoding, LPIPS / PSNR / SSIM / temporal consistency, luminance stability, and MP4 export.
 
@@ -52,8 +54,10 @@ python3 models/minimax_h3/Sol-Attn2/run_h3.py \
 ```
 
 Supported frame counts satisfy `(num_frames - 5) % 17 == 0` (`124` ≈ 5 s, `243` ≈ 10 s, `345` ≈ 14.4 s).
-Pass `--density -1 --fixed-beta 1.35` to skip per-call binary search calibration during deployment, and
-`--model-dir /path/to/MiniMax-H3` to use a local checkpoint.
+By default on SM103a, prefix query tiles run 100% exact inside the 4-bit core and density control uses
+zero-sync async feedback (`--calibration feedback`, flushed once per DiT call; pass `--calibration bisect`
+for exact per-layer bisection, `--density -1 --fixed-beta 1.35` for fixed $\beta$, or `--prefix-backfill`
+to force BF16 prefix SDPA backfill). Pass `--model-dir /path/to/MiniMax-H3` to use a local checkpoint.
 
 ### Programmatic Hook Integration
 

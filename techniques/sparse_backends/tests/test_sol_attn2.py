@@ -170,3 +170,33 @@ def test_sm103_fused_perm_and_k64bar_step():
 
     out = sol_attn2.attention(q, k, v, 1.0, prefix=prefix, perm=perm, p_pin=p_pin)
     assert out.shape == q.shape and torch.isfinite(out).all()
+
+
+@pytest.mark.skipif(not _HAS_SM103, reason="requires SM103a (B300)")
+def test_sm103_e53_moments_and_in_core_exact_prefix():
+    T, H, prefix = 4096, 4, 256
+    q, k, v = _structured_qkv(T, H, seed=19)
+
+    mod = sm103_api.load(training=False)
+    assert hasattr(mod, "decode_mean") and hasattr(mod, "center_keys") and hasattr(mod, "moment_dots")
+
+    # 1) Fused E53 decode_mean + center_keys + moment_dots parity vs legacy anchors.cu + full_stats
+    b = sm103_api._prepare(mod, q, k, v, prefix)
+    anchors, centres, counts = sm103_api._inputs(b)
+    qc_ref = anchors.sum(2) / counts
+    kc_ref = centres[:, : b["NB64"]]
+    ref_mu = torch.empty_like(b["q8mu"])
+    sm103_runtime.full_stats(qc_ref, kc_ref, ref_mu)
+    assert torch.allclose(b["q8mu"], ref_mu, atol=1e-5, rtol=1e-5)
+
+    # 2) Prefix query tiles (2 * qm < sink_blks64) select 100% of K64 blocks exact in-core
+    out_sp, state = sm103_api.attention(q, k, v, 3.0, prefix=prefix, return_state=True)
+    mask = sm103_fixed.unpack(state.words, b["NB64"])
+    skip = (prefix + 127) // 128
+    assert mask[:, :skip, :].all(), "prefix query tiles must attend 100% Exact 4-bit to all key blocks"
+    ref = F.scaled_dot_product_attention(
+        q[:, :prefix].transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+    ).transpose(1, 2)
+    pfx_rel = (out_sp[:, :prefix].float() - ref.float()).norm().item() / ref.float().norm().item()
+    pfx_cos = F.cosine_similarity(out_sp[:, :prefix].float().flatten(), ref.float().flatten(), dim=0).item()
+    assert pfx_rel < 0.12 and pfx_cos > 0.99, f"in-core exact prefix mismatch: rel={pfx_rel:.4f}, cos={pfx_cos:.5f}"

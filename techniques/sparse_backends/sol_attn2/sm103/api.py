@@ -27,8 +27,8 @@ def source(arm, training=False):
     code = Path(__file__).with_name("core.cu").read_text()
     if training:
         code = saved.render(code, tagged=True)
-    expected = ("0545860e7c38cf478a70331f056eff2de0c9f66ea4960b151c16ceafb97d2312",
-                "55f53dfa21c066dc6ef92bef1f63447199870393887298c1dd5cab7eb7b988b0")
+    expected = ("51212b105a9e27a2352577d3f68783b31925bb4f38d03a5c554584c3d8d6ea7d",
+                "d1dc8f73d9b0dc10ba210ac4fa8f1a9628ad00d8c919a4398ac3d30ff8257694")
     if sha256(code.encode()).hexdigest() != expected[int(bool(training))]:
         raise RuntimeError("Full4 native source mismatch. Check the package revision.")
     return code
@@ -50,7 +50,6 @@ def _load(arm, training):
 
 def load(*, training=False):
     """Compile or retrieve the forward module before beginning graph capture."""
-    _anchors()
     return _load(DEFAULT_ARM,training)
 
 
@@ -95,18 +94,24 @@ def _inputs(b):
     return anchors,centres,counts
 
 
-def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0):
+def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0, bufs=None, fresh_o=True):
     import torch
-    from .runtime import full_stats
-    from .runtime import alloc_true512_bufs, run_prep
-    h,tq,tk = q.size(2),q.size(1),k.size(1)
-    b = alloc_true512_bufs(tq,tk,h,q.device,route_output=False)
-    run_prep(module,q,k,v,b,prefix,perm=perm,p_pin=p_pin)
-    anchors,centres,counts = _inputs(b)
-    qc = anchors.sum(2) / counts
-    kc = centres[:,:b['NB64']]
-    b['q8mu'] = torch.empty(h,b['NQ'],2,dtype=torch.float32,device=q.device)
-    full_stats(qc,kc,b['q8mu'])
+    from .runtime import alloc_true512_bufs, prepare_moments, run_prep
+    h, tq, tk = q.size(2), q.size(1), k.size(1)
+    if (
+        bufs is not None
+        and bufs["T_q"] == tq
+        and bufs["T_k"] == tk
+        and bufs["H"] == h
+        and bufs["q4"].device == q.device
+    ):
+        b = bufs
+        if fresh_o:
+            b["o"] = torch.empty((1, tq, h, 128), dtype=torch.bfloat16, device=q.device)
+    else:
+        b = alloc_true512_bufs(tq, tk, h, q.device, route_output=False)
+    run_prep(module, q, k, v, b, prefix, perm=perm, p_pin=p_pin)
+    prepare_moments(module, b, prefix=prefix)
     return b
 
 
@@ -136,7 +141,6 @@ def _run(arm,q,k,v,beta,*,prefix=0,return_state=False,perm=None,p_pin=0):
     with torch.cuda.device(q.device), torch.autocast('cuda',enabled=False), torch.no_grad():
         if perm is not None:
             from .k64bar_perm import load_perm
-            _anchors()
             module = load_perm()
         else:
             module = _load(arm,save)

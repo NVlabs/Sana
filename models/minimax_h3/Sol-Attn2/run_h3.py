@@ -173,6 +173,12 @@ def main():
     p.add_argument("--dense-layers", type=int, default=2)
     p.add_argument("--density", type=float, default=0.20, help="Target Exact density (negative -> use --fixed-beta)")
     p.add_argument("--fixed-beta", type=float, default=1.35)
+    p.add_argument("--calibration", choices=["feedback", "bisect", "fixed"], default="feedback")
+    p.add_argument(
+        "--prefix-bf16",
+        action="store_true",
+        help="Force BF16 SDPA prefix backfill on SM103a (default: exact 4-bit prefix in-core)",
+    )
     p.add_argument("--schedule", choices=["front", "u10", "flat"], default="front")
     p.add_argument("--refresh-mode", choices=["ev4", "online", "first", "every"], default="ev4")
     p.add_argument("--alpha-q", type=float, default=0.25)
@@ -257,6 +263,8 @@ def main():
             total_calls=total_calls,
             target_density=target_density,
             fixed_beta=args.fixed_beta,
+            calibration=args.calibration,
+            prefix_bf16=True if args.prefix_bf16 else None,
             schedule=args.schedule,
             refresh_mode=args.refresh_mode,
             alpha_q=args.alpha_q,

@@ -116,7 +116,7 @@ def visualize(config, args, model, items, bs, sample_steps, cfg_scale, pag_scale
         save_path = os.path.join(save_root, save_file_name)
         if os.path.exists(save_path):
             # make sure the noise is totally same
-            torch.randn(bs, config.vae.vae_latent_dim, latent_size, latent_size, device=device, generator=generator)
+            torch.randn(bs, config.vae.vae_latent_dim, latent_size_h, latent_size_w, device=device, generator=generator)
             continue
 
         # prepare text feature
@@ -147,8 +147,8 @@ def visualize(config, args, model, items, bs, sample_steps, cfg_scale, pag_scale
             z = torch.randn(
                 n,
                 config.vae.vae_latent_dim,
-                latent_size,
-                latent_size,
+                latent_size_h,
+                latent_size_w,
                 device=device,
                 generator=generator,
             )

@@ -1,0 +1,83 @@
+# MiniMax-H3 with Sol-Attn2
+
+Standalone [MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) integration for the native 4-bit
+Blackwell **Sol-Attn2** kernels in
+[`techniques/sparse_backends/sol_attn2/`](../../../techniques/sparse_backends/sol_attn2/).
+
+It provides:
+- `attention_hook.py`: Drop-in Diffusers attention processor (`SolAttn2H3Operator` + `install_h3_hooks`)
+  that separates text/audio prefix tokens from video tokens, runs 4-bit Sol-Attn2 with exact prefix
+  backfill, and supports both fixed-$\beta$ deployment and calibrated density schedules.
+- `run_h3.py`: Reproducible end-to-end T2VA runner (5 s / 10 s / 14.4 s at `1344x768`) with FP32 VAE
+  decoding, LPIPS / PSNR / SSIM / temporal consistency, luminance stability, and MP4 export.
+
+## Supported Arms
+
+| Arm | Description | GPU Support |
+|---|---|---|
+| `dense` | BF16 PyTorch SDPA reference | SM103a, SM120a |
+| `dense_4bit` | 0%-sparsity 4-bit Sol-Attn2 (`prefix=T_k`, 0-spill `dense_core` on SM120a) | SM103a, SM120a |
+| `raster` | 4-bit Sol-Attn2 without token reordering | SM103a, SM120a |
+| `cube444` | Static 3D `4x4x4` spatio-temporal cube ordering + zero-copy `FusedPerm` | SM103a |
+| `k64bar_flat` | Online flat `tcgen05` FP8 `K64_bar` self-refinement + `FusedPerm` | SM103a |
+| `k64bar_hier` | Online hierarchical `K256 -> K64` (`K + 0.25 Q`) + `FusedPerm` (recommended) | SM103a |
+
+## Setup
+
+Install the `sparse_backends` package and MiniMax-H3 Diffusers/Transformers dependencies from the
+repository root:
+
+```bash
+python -m pip install -e techniques/sparse_backends
+python -m pip install diffusers transformers accelerate huggingface_hub lpips imageio imageio-ffmpeg
+```
+
+## Quick Start
+
+### End-to-End Comparison Runner
+
+```bash
+# B300 (SM103a): 5s (124 frames), 50 steps, 90% sparsity (density=0.10) with hierarchical K64_bar
+python3 models/minimax_h3/Sol-Attn2/run_h3.py \
+    --arms dense raster k64bar_hier \
+    --num-frames 124 --steps 50 --density 0.10 --schedule u10 \
+    --refresh-mode ev4 --alpha-q 0.25 --fine-topk 1 \
+    --out-dir outputs/h3_5s_b300
+
+# RTX PRO 6000 / RTX 5090 (SM120a): 10s (243 frames), 4-bit dense + 80% sparse (front schedule)
+python3 models/minimax_h3/Sol-Attn2/run_h3.py \
+    --arms dense dense_4bit raster \
+    --num-frames 243 --steps 50 --density 0.20 --schedule front \
+    --out-dir outputs/h3_10s_sm120
+```
+
+Supported frame counts satisfy `(num_frames - 5) % 17 == 0` (`124` ≈ 5 s, `243` ≈ 10 s, `345` ≈ 14.4 s).
+Pass `--density -1 --fixed-beta 1.35` to skip per-call binary search calibration during deployment, and
+`--model-dir /path/to/MiniMax-H3` to use a local checkpoint.
+
+### Programmatic Hook Integration
+
+```python
+from attention_hook import SolAttn2H3Operator, install_h3_hooks
+
+op = SolAttn2H3Operator(
+    "k64bar_hier",         # or "raster" / "dense_4bit" on SM120a
+    dense_calls=10,
+    total_calls=49,
+    target_density=None,   # None -> zero-overhead fixed_beta deployment
+    fixed_beta=1.35,
+    refresh_mode="ev4",
+    grid_hw=(24, 42),      # (height // 32, width // 32)
+)
+state, restore = install_h3_hooks(pipe, op, dense_calls=10, dense_layers=2, label="sol_attn2")
+try:
+    out = pipe(...)
+finally:
+    restore()
+```
+
+## CPU Tests
+
+```bash
+python3 -m unittest discover -s models/minimax_h3/Sol-Attn2/tests -v
+```

@@ -1,0 +1,113 @@
+"""CPU-only unit tests for models/minimax_h3/Sol-Attn2 integration."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from attention_hook import (  # noqa: E402
+    SolAttn2H3Operator,
+    _prefix_backfill,
+    clip_geometry,
+    install_h3_hooks,
+    make_refresh_calls,
+)
+from metrics import psnr_val, rel_l2, ssim_val, stability_stats  # noqa: E402
+
+
+class _FakeAttn:
+    def __init__(self):
+        self.processor = lambda attn, hs, rotary_emb=None, attention_mask=None: hs
+
+
+class _FakeBlock:
+    def __init__(self):
+        self.attn = _FakeAttn()
+
+
+class _FakeTransformer(torch.nn.Module):
+    def __init__(self, n_layers: int = 4):
+        super().__init__()
+        self.transformer_blocks = [_FakeBlock() for _ in range(n_layers)]
+
+    def forward(self, *, hidden_states, token_tags, video_indices):
+        return hidden_states
+
+
+class _FakePipe:
+    def __init__(self, n_layers: int = 4):
+        self.transformer = _FakeTransformer(n_layers)
+
+
+class TestMiniMaxH3SolAttn2(unittest.TestCase):
+    def test_clip_geometry_standard_durations(self):
+        self.assertEqual(clip_geometry(124), (37, 207))
+        self.assertEqual(clip_geometry(243), (72, 405))
+        self.assertEqual(clip_geometry(345), (102, 575))
+        with self.assertRaises(ValueError):
+            clip_geometry(100)
+
+    def test_refresh_call_schedules(self):
+        ev4 = make_refresh_calls("ev4", dense_calls=10, total_calls=49)
+        self.assertTrue({10, 11, 12, 14, 18, 46}.issubset(ev4))
+        self.assertNotIn(13, ev4)
+        self.assertEqual(make_refresh_calls("first", dense_calls=10, total_calls=49), {10})
+        self.assertEqual(len(make_refresh_calls("every", dense_calls=10, total_calls=49)), 39)
+        self.assertEqual(make_refresh_calls("ev4", dense_calls=10, total_calls=10), set())
+        with self.assertRaises(ValueError):
+            make_refresh_calls("unknown")
+
+    def test_invalid_arm_rejected(self):
+        with self.assertRaises(ValueError):
+            SolAttn2H3Operator("not_a_real_arm")
+
+    def test_install_and_restore_hooks_tracks_prefix_order(self):
+        pipe = _FakePipe(n_layers=3)
+        orig_procs = [b.attn.processor for b in pipe.transformer.transformer_blocks]
+        state, restore = install_h3_hooks(pipe, op=object(), dense_calls=1, dense_layers=1, label="unit")
+        try:
+            # Non-contiguous prefix (tokens 0, 1, 5) + video (tokens 2, 3, 4)
+            hs = torch.zeros(1, 6, 8)
+            tags = torch.zeros(6, dtype=torch.long)
+            vidx = torch.tensor([2, 3, 4], dtype=torch.long)
+            pipe.transformer(hidden_states=hs, token_tags=tags, video_indices=vidx)
+            self.assertEqual(state["call_index"], 0)
+            self.assertEqual(state["prefix_tokens"], 3)
+            self.assertTrue(state["reordered"])
+            self.assertEqual(state["order"].tolist(), [0, 1, 5, 2, 3, 4])
+            # Applying order then inverse_order recovers original sequence.
+            seq = torch.arange(6)
+            self.assertTrue(torch.equal(seq[state["order"]][state["inverse_order"]], seq))
+        finally:
+            restore()
+        for blk, orig in zip(pipe.transformer.transformer_blocks, orig_procs):
+            self.assertIs(blk.attn.processor, orig)
+
+    def test_prefix_backfill_overwrites_prefix_only(self):
+        torch.manual_seed(0)
+        q = torch.randn(1, 16, 2, 16)
+        k = torch.randn(1, 16, 2, 16)
+        v = torch.randn(1, 16, 2, 16)
+        out = torch.full_like(q, 42.0)
+        res = _prefix_backfill(q, k, v, out, prefix=4)
+        self.assertTrue(torch.all(res[:, 4:] == 42.0))
+        self.assertTrue(torch.isfinite(res[:, :4]).all())
+
+    def test_cpu_metrics_smoke(self):
+        x = torch.rand(6, 3, 32, 32)
+        self.assertEqual(psnr_val(x, x), 99.0)
+        self.assertAlmostEqual(ssim_val(x, x), 1.0, places=4)
+        self.assertEqual(rel_l2(x, x), 0.0)
+        st = stability_stats({"frames": x})
+        self.assertIn("luma_mean", st)
+        self.assertIn("luma_max_step", st)
+
+
+if __name__ == "__main__":
+    unittest.main()

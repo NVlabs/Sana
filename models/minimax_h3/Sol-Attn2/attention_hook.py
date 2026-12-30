@@ -81,6 +81,7 @@ def _feedback_update_beta(beta: float, ed: float, goal: float, gain: float = 0.8
 
 def _sm120_video_density(words: torch.Tensor, nb: int, skip: int, sink: int) -> float:
     """Compute exact video-query x video-key density on SM120a (matching SM103a accounting)."""
+    _import_sol_attn2()
     from sol_attn2.sm120.fixed import unpack
 
     mask = unpack(words, nb)

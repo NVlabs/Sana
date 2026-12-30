@@ -54,10 +54,12 @@ python3 models/minimax_h3/Sol-Attn2/run_h3.py \
 ```
 
 Supported frame counts satisfy `(num_frames - 5) % 17 == 0` (`124` ≈ 5 s, `243` ≈ 10 s, `345` ≈ 14.4 s).
-By default on SM103a, prefix query tiles run 100% exact inside the 4-bit core and density control uses
-zero-sync async feedback (`--calibration feedback`, flushed once per DiT call; pass `--calibration bisect`
-for exact per-layer bisection, `--density -1 --fixed-beta 1.35` for fixed $\beta$, or `--prefix-bf16`
-to force BF16 prefix SDPA backfill). Pass `--model-dir /path/to/MiniMax-H3` to use a local checkpoint.
+By default on SM103a, prefix query tiles run 100% exact inside the 4-bit core, QK-RMSNorm + partial/full RoPE
+and prefix/video `order` + `perm` composition are fused directly into `prep`/`core` (pass `--no-fuse-qknorm-rope`
+to disable), and density control uses zero-sync async feedback (`--calibration feedback`, flushed once per DiT
+call; pass `--calibration bisect` for exact per-layer bisection, `--density -1 --fixed-beta 1.35` for fixed
+$\beta$, or `--prefix-bf16` to force BF16 prefix SDPA backfill). Pass `--model-dir /path/to/MiniMax-H3` to use
+a local checkpoint.
 
 ### Programmatic Hook Integration
 

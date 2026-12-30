@@ -179,6 +179,11 @@ def main():
         action="store_true",
         help="Force BF16 SDPA prefix backfill on SM103a (default: exact 4-bit prefix in-core)",
     )
+    p.add_argument(
+        "--no-fuse-qknorm-rope",
+        action="store_true",
+        help="Disable SM103a fused QK-RMSNorm + Partial/Full RoPE inside Prep kernels",
+    )
     p.add_argument("--schedule", choices=["front", "u10", "flat"], default="front")
     p.add_argument("--refresh-mode", choices=["ev4", "online", "first", "every"], default="ev4")
     p.add_argument("--alpha-q", type=float, default=0.25)
@@ -265,6 +270,7 @@ def main():
             fixed_beta=args.fixed_beta,
             calibration=args.calibration,
             prefix_bf16=True if args.prefix_bf16 else None,
+            fuse_qknorm_rope=False if args.no_fuse_qknorm_rope else None,
             schedule=args.schedule,
             refresh_mode=args.refresh_mode,
             alpha_q=args.alpha_q,

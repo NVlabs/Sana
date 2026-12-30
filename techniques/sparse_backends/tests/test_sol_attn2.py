@@ -108,6 +108,12 @@ def test_argument_validation_rejects_bad_beta_and_prefix():
         sm120_api._arguments(float("nan"), 0, 128)
     with pytest.raises(ValueError, match="prefix"):
         sm120_api._arguments(1.0, -1, 128)
+    with pytest.raises(ValueError, match="eps"):
+        sm103_api._check_qknorm_rope(q, q, None, None, -1.0, 1e-6, None, None, True, torch)
+    with pytest.raises(ValueError, match="cos and sin"):
+        sm103_api._check_qknorm_rope(q, q, None, None, 1e-6, 1e-6, torch.zeros(128, 96), None, False, torch)
+    with pytest.raises(ValueError, match="RMSNorm weight"):
+        sm103_api._check_qknorm_rope(q, q, torch.ones(64), None, 1e-6, 1e-6, None, None, True, torch)
 
 
 def _structured_qkv(T: int, H: int, *, seed: int = 7):
@@ -200,3 +206,107 @@ def test_sm103_e53_moments_and_in_core_exact_prefix():
     pfx_rel = (out_sp[:, :prefix].float() - ref.float()).norm().item() / ref.float().norm().item()
     pfx_cos = F.cosine_similarity(out_sp[:, :prefix].float().flatten(), ref.float().flatten(), dim=0).item()
     assert pfx_rel < 0.12 and pfx_cos > 0.99, f"in-core exact prefix mismatch: rel={pfx_rel:.4f}, cos={pfx_cos:.5f}"
+
+
+def _ref_rmsnorm_rope(x: torch.Tensor, w: torch.Tensor | None, eps: float, cos: torch.Tensor | None, sin: torch.Tensor | None):
+    xf = x.float()
+    inv = torch.rsqrt(xf.pow(2).mean(dim=-1, keepdim=True) + eps)
+    y = xf * inv
+    if w is not None:
+        y = y * w.float()
+    if cos is not None:
+        rd = cos.shape[-1]
+        half = rd // 2
+        xr = y[..., :rd]
+        rot = torch.cat((-xr[..., half:], xr[..., :half]), dim=-1)
+        c = cos.float().view(1, x.shape[1], 1, rd)
+        s = sin.float().view(1, x.shape[1], 1, rd)
+        y = torch.cat((xr * c + rot * s, y[..., rd:]), dim=-1)
+    return y.to(torch.bfloat16).contiguous()
+
+
+@pytest.mark.skipif(not _HAS_SM103, reason="requires SM103a (B300)")
+def test_sm103_fused_qknorm_rope_parity():
+    # Non-multiple-of-64 length exercises tail-row padding and warp-uniform shuffles.
+    T, H, prefix, p_pin = 2117, 4, 256, 256
+    q, k, v = _structured_qkv(T, H, seed=29)
+    qw = (1.0 + 0.25 * torch.randn(128, device="cuda")).to(torch.bfloat16)
+    kw = (1.0 + 0.25 * torch.randn(128, device="cuda")).to(torch.bfloat16)
+    eps = 1e-6
+
+    # 1) Standalone qknorm_rope & fused plain/perm prep bitwise parity across all supported rotary_dims
+    for rot_dim in (0, 32, 64, 96, 128):
+        if rot_dim > 0:
+            ang = torch.randn(T, rot_dim // 2, device="cuda", dtype=torch.float32)
+            ang = torch.cat((ang, ang), dim=-1)
+            cos, sin = ang.cos().contiguous(), ang.sin().contiguous()
+        else:
+            cos = sin = None
+
+        q_ref = _ref_rmsnorm_rope(q, qw, eps, cos, sin)
+        k_ref = _ref_rmsnorm_rope(k, kw, eps, cos, sin)
+        q_cu = sm103_api.qknorm_rope(q, weight=qw, eps=eps, cos=cos, sin=sin)
+        k_cu = sm103_api.qknorm_rope(k, weight=kw, eps=eps, cos=cos, sin=sin)
+        assert (q_cu.float() - q_ref.float()).abs().max().item() <= 2e-2
+        assert (k_cu.float() - k_ref.float()).abs().max().item() <= 2e-2
+
+        out_two = sol_attn2.attention(q_cu, k_cu, v, 1.0, prefix=prefix)
+        out_fus = sol_attn2.attention(
+            q, k, v, 1.0, prefix=prefix, q_norm_weight=qw, k_norm_weight=kw,
+            q_norm_eps=eps, k_norm_eps=eps, cos=cos, sin=sin,
+        )
+        assert torch.equal(out_fus, out_two), f"plain fused vs standalone mismatch for rot_dim={rot_dim}"
+
+        if rot_dim > 0:
+            ch = cos[:, : rot_dim // 2].contiguous()
+            sh = sin[:, : rot_dim // 2].contiguous()
+            q_cu_h = sm103_api.qknorm_rope(q, weight=qw, eps=eps, cos=ch, sin=sh, rotary_dim=rot_dim)
+            assert torch.equal(q_cu_h, q_cu), f"half-width standalone mismatch for rot_dim={rot_dim}"
+            out_fus_h = sol_attn2.attention(
+                q, k, v, 1.0, prefix=prefix, q_norm_weight=qw, k_norm_weight=kw,
+                q_norm_eps=eps, k_norm_eps=eps, cos=ch, sin=sh, rotary_dim=rot_dim,
+            )
+            assert torch.equal(out_fus_h, out_fus), f"half-width plain fused mismatch for rot_dim={rot_dim}"
+
+            cb, sb = cos.to(torch.bfloat16), sin.to(torch.bfloat16)
+            cbh, sbh = ch.to(torch.bfloat16), sh.to(torch.bfloat16)
+            out_bf_full = sol_attn2.attention(
+                q, k, v, 1.0, prefix=prefix, q_norm_weight=qw, k_norm_weight=kw,
+                q_norm_eps=eps, k_norm_eps=eps, cos=cb, sin=sb,
+            )
+            out_bf_half = sol_attn2.attention(
+                q, k, v, 1.0, prefix=prefix, q_norm_weight=qw, k_norm_weight=kw,
+                q_norm_eps=eps, k_norm_eps=eps, cos=cbh, sin=sbh, rotary_dim=rot_dim,
+            )
+            assert torch.equal(out_bf_half, out_bf_full), f"half-width bf16 fused mismatch for rot_dim={rot_dim}"
+
+    # 2) Fused perm + composed order (p_pin=0) bitwise parity on MiniMax-H3 rot_dim=96 (full & half-width)
+    ang = torch.randn(T, 48, device="cuda", dtype=torch.float32)
+    ang = torch.cat((ang, ang), dim=-1)
+    cos96, sin96 = ang.cos().contiguous(), ang.sin().contiguous()
+    order = torch.randperm(T, device="cuda", dtype=torch.int64)
+    inv_order = order.argsort()
+    base_perm = sol_attn2.make_cube444_perm(T, p_pin, prefix, grid_hw=(6, 6), device="cuda")
+    perm = base_perm.unsqueeze(0).expand(H, T - p_pin).contiguous()
+
+    q_ord = sm103_api.qknorm_rope(q, weight=qw, eps=eps, cos=cos96, sin=sin96, order=order)
+    k_ord = sm103_api.qknorm_rope(k, weight=kw, eps=eps, cos=cos96, sin=sin96, order=order)
+    v_ord = v.index_select(1, order).contiguous()
+    out_ord = sol_attn2.attention(q_ord, k_ord, v_ord, 1.0, prefix=prefix, perm=perm, p_pin=p_pin)
+    out_expected = out_ord.index_select(1, inv_order)
+
+    order_i32 = order.to(torch.int32)
+    composed = torch.empty((H, T), dtype=torch.int32, device="cuda")
+    composed[:, :p_pin] = order_i32[:p_pin].unsqueeze(0)
+    composed[:, p_pin:] = order_i32[p_pin + perm.long()]
+    out_zero_copy = sol_attn2.attention(
+        q, k, v, 1.0, prefix=prefix, perm=composed, p_pin=0,
+        q_norm_weight=qw, k_norm_weight=kw, q_norm_eps=eps, k_norm_eps=eps, cos=cos96, sin=sin96,
+    )
+    assert torch.equal(out_zero_copy, out_expected), "zero-copy composed order+perm+qknorm+rope must be bitwise exact"
+    out_zero_copy_h = sol_attn2.attention(
+        q, k, v, 1.0, prefix=prefix, perm=composed, p_pin=0,
+        q_norm_weight=qw, k_norm_weight=kw, q_norm_eps=eps, k_norm_eps=eps,
+        cos=cos96[:, :48].contiguous(), sin=sin96[:, :48].contiguous(), rotary_dim=96,
+    )
+    assert torch.equal(out_zero_copy_h, out_expected), "half-width composed order+perm+qknorm+rope must be bitwise exact"

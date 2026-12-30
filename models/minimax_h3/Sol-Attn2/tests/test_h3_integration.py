@@ -13,6 +13,8 @@ if str(ROOT) not in sys.path:
 
 from attention_hook import (  # noqa: E402
     SolAttn2H3Operator,
+    _compose_order_perm,
+    _extract_rmsnorm,
     _feedback_update_beta,
     _prefix_backfill,
     clip_geometry,
@@ -131,6 +133,34 @@ class TestMiniMaxH3SolAttn2(unittest.TestCase):
         res = _prefix_backfill(q, k, v, out, prefix=4)
         self.assertTrue(torch.all(res[:, 4:] == 42.0))
         self.assertTrue(torch.isfinite(res[:, :4]).all())
+
+    def test_extract_rmsnorm_and_compose_order_perm(self):
+        class _RMSNorm(torch.nn.Module):
+            def __init__(self, dim=128, dtype=torch.bfloat16, affine=True, eps=1e-6):
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.ones(dim, dtype=dtype)) if affine else None
+                self.eps = eps
+
+        w, eps = _extract_rmsnorm(_RMSNorm(128, torch.bfloat16, True, 1e-5))
+        self.assertEqual(tuple(w.shape), (128,))
+        self.assertAlmostEqual(eps, 1e-5)
+        self.assertEqual(_extract_rmsnorm(_RMSNorm(128, torch.float32, False, 1e-6)), (None, 1e-6))
+        self.assertIsNone(_extract_rmsnorm(_RMSNorm(64)))
+        self.assertIsNone(_extract_rmsnorm(torch.nn.LayerNorm(128)))
+
+        T, H, p_pin = 300, 3, 128
+        order = torch.randperm(T, dtype=torch.int32)
+        comp_id = _compose_order_perm(order, None, 0, H)
+        self.assertEqual(comp_id.shape, (H, T))
+        self.assertTrue(torch.equal(comp_id[0], order))
+
+        perm = torch.stack([torch.randperm(T - p_pin, dtype=torch.int32) for _ in range(H)], dim=0)
+        comp = _compose_order_perm(order, perm, p_pin, H)
+        self.assertEqual(comp.shape, (H, T))
+        for h in range(H):
+            self.assertTrue(torch.equal(comp[h].sort().values, torch.arange(T, dtype=torch.int32)))
+            self.assertTrue(torch.equal(comp[h, :p_pin], order[:p_pin]))
+            self.assertTrue(torch.equal(comp[h, p_pin:], order[p_pin + perm[h].long()]))
 
     def test_cpu_metrics_smoke(self):
         x = torch.rand(6, 3, 32, 32)

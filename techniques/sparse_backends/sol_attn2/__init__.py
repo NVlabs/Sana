@@ -39,7 +39,12 @@ def load(*, device=None, training: bool = False):
     return backend.load()
 
 
-def attention(q, k, v, beta, *, prefix: int = 0, return_state: bool = False, perm=None, p_pin: int = 0):
+def attention(
+    q, k, v, beta, *,
+    prefix: int = 0, return_state: bool = False, perm=None, p_pin: int = 0,
+    q_norm_weight=None, k_norm_weight=None, q_norm_eps: float = 1e-6, k_norm_eps: float = 1e-6,
+    cos=None, sin=None, rotary_dim=None, apply_norm=None,
+):
     """Run 4-bit Sol-Attn2 on contiguous CUDA BF16 ``[1, T, H, 128]``.
 
     Pass ``prefix=k.size(1)`` (with finite ``beta``, e.g. ``0.0``) for 0%-sparsity
@@ -48,14 +53,36 @@ def attention(q, k, v, beta, *, prefix: int = 0, return_state: bool = False, per
 
     Passing ``perm`` (int32 ``[H, T - p_pin]``) and ``p_pin`` (multiple of 128) fuses
     token permutation zero-copy into Prep & Core on SM103a.
+
+    Passing ``q_norm_weight``/``k_norm_weight`` and/or ``cos``/``sin``
+    (``rotary_dim`` in ``{32, 64, 96, 128}``) fuses per-head ``D=128`` QK-RMSNorm
+    and Partial/Full RoPE directly into SM103a Prep kernels.
     """
     backend = get_backend(q.device)
-    if perm is not None:
-        if not hasattr(backend, "load_perm"):
-            raise NotImplementedError(
-                "Zero-copy perm-fused attention is currently implemented for SM103a (B300)."
-            )
-        return backend.attention(q, k, v, beta, prefix=prefix, return_state=return_state, perm=perm, p_pin=p_pin)
+    wants_fuse = (
+        q_norm_weight is not None
+        or k_norm_weight is not None
+        or cos is not None
+        or sin is not None
+        or rotary_dim is not None
+        or apply_norm is not None
+    )
+    if perm is not None and not hasattr(backend, "load_perm"):
+        raise NotImplementedError(
+            "Zero-copy perm-fused attention is currently implemented for SM103a (B300)."
+        )
+    if wants_fuse and not hasattr(backend.api, "qknorm_rope"):
+        raise NotImplementedError(
+            "Fused QK-Norm + RoPE prep is currently implemented for SM103a (B300)."
+        )
+    if perm is not None or wants_fuse:
+        return backend.attention(
+            q, k, v, beta,
+            prefix=prefix, return_state=return_state, perm=perm, p_pin=p_pin,
+            q_norm_weight=q_norm_weight, k_norm_weight=k_norm_weight,
+            q_norm_eps=q_norm_eps, k_norm_eps=k_norm_eps,
+            cos=cos, sin=sin, rotary_dim=rotary_dim, apply_norm=apply_norm,
+        )
     return backend.attention(q, k, v, beta, prefix=prefix, return_state=return_state)
 
 

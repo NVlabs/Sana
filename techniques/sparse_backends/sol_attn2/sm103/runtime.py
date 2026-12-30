@@ -32,11 +32,43 @@ def alloc_true512_bufs(T_q: int, T_k: int, H: int, dev, *, route_output=True):
         ec=torch.empty((H, NQ), dtype=torch.int32, device=dev),
         ro=torch.empty((H, NQ, NB64), dtype=torch.uint8, device=dev) if route_output else None,
         ro_empty=torch.empty((0,), dtype=torch.uint8, device=dev),
+        empty_bf16=torch.empty((0,), dtype=torch.bfloat16, device=dev),
+        empty_i32=torch.empty((0,), dtype=torch.int32, device=dev),
         ctr=torch.zeros((2,), dtype=torch.int32, device=dev),
     )
 
 
-def run_prep(ext, q, k, v, b, pfx=256, smooth_k=True, perm=None, p_pin=0):
+def run_prep(ext, q, k, v, b, pfx=256, smooth_k=True, perm=None, p_pin=0, *, qk_fuse=None):
+    if qk_fuse is not None:
+        if len(qk_fuse) == 8:
+            apply_norm, qw, kw, q_eps, k_eps, cos, sin, rot_dim = qk_fuse
+        else:
+            apply_norm, qw, kw, q_eps, k_eps, cos, sin = qk_fuse
+            rot_dim = int(cos.shape[-1]) if cos is not None else 0
+        empty = b.get("empty_bf16")
+        if empty is None:
+            import torch
+            empty = torch.empty((0,), dtype=torch.bfloat16, device=q.device)
+            b["empty_bf16"] = empty
+        qw_t = empty if qw is None else qw
+        kw_t = empty if kw is None else kw
+        c_t = empty if cos is None else cos
+        s_t = empty if sin is None else sin
+        if perm is None:
+            ext.prep_qknorm_rope(
+                q, k, v, b["q4"], b["k64"], b["sfk64"], b["sfk256"], b["v64t"],
+                b["k64b"], b["v64b"], b["kc256"], b["vc4t"], b["kmean"], b["kvar"],
+                b["q8mu"], b["rdev"], b["hdev"], pfx, smooth_k,
+                bool(apply_norm), qw_t, kw_t, float(q_eps), float(k_eps), c_t, s_t, int(rot_dim),
+            )
+        else:
+            ext.prep_qknorm_rope(
+                q, k, v, b["q4"], b["k64"], b["sfk64"], b["sfk256"], b["v64t"],
+                b["k64b"], b["v64b"], b["kc256"], b["vc4t"], b["kmean"], b["kvar"],
+                b["q8mu"], b["rdev"], b["hdev"], pfx, smooth_k, perm, int(p_pin),
+                bool(apply_norm), qw_t, kw_t, float(q_eps), float(k_eps), c_t, s_t, int(rot_dim),
+            )
+        return
     if perm is None:
         ext.prep(q, k, v, b["q4"], b["k64"], b["sfk64"], b["sfk256"], b["v64t"],
                  b["k64b"], b["v64b"], b["kc256"], b["vc4t"], b["kmean"], b["kvar"],
@@ -45,6 +77,27 @@ def run_prep(ext, q, k, v, b, pfx=256, smooth_k=True, perm=None, p_pin=0):
         ext.prep(q, k, v, b["q4"], b["k64"], b["sfk64"], b["sfk256"], b["v64t"],
                  b["k64b"], b["v64b"], b["kc256"], b["vc4t"], b["kmean"], b["kvar"],
                  b["q8mu"], b["rdev"], b["hdev"], pfx, smooth_k, perm, int(p_pin))
+
+
+def run_qknorm_rope(
+    ext, x, out, *, order=None, apply_norm=True, weight=None, eps=1e-6, cos=None, sin=None, rotary_dim=None
+):
+    import torch
+    empty_bf = torch.empty((0,), dtype=torch.bfloat16, device=x.device)
+    empty_i32 = torch.empty((0,), dtype=torch.int32, device=x.device)
+    rd = 0 if cos is None else (int(rotary_dim) if rotary_dim is not None else int(cos.shape[-1]))
+    ext.qknorm_rope(
+        x,
+        out,
+        empty_i32 if order is None else order,
+        bool(apply_norm),
+        empty_bf if weight is None else weight,
+        float(eps),
+        empty_bf if cos is None else cos,
+        empty_bf if sin is None else sin,
+        rd,
+    )
+    return out
 
 
 def run_core(ext, b, pfx=256, z_tau=0.0, smooth_k=True, dump_route=False, perm=None, p_pin=0):

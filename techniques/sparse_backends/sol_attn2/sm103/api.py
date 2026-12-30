@@ -10,6 +10,7 @@ from typing import NamedTuple
 # Default only after both deployment and packed training have been verified.
 DEFAULT_ARM = 'PeakAt14'
 ANCHOR_SHA = '64e7d2a1f7c526065d424d32b267967c75344920a4f07e643278eba481ea7b69'
+SUPPORTED_ROTARY_DIMS = (0, 32, 64, 96, 128)
 
 
 class State(NamedTuple):
@@ -27,8 +28,8 @@ def source(arm, training=False):
     code = Path(__file__).with_name("core.cu").read_text()
     if training:
         code = saved.render(code, tagged=True)
-    expected = ("51212b105a9e27a2352577d3f68783b31925bb4f38d03a5c554584c3d8d6ea7d",
-                "d1dc8f73d9b0dc10ba210ac4fa8f1a9628ad00d8c919a4398ac3d30ff8257694")
+    expected = ("d255c49eee145a023a94a80c6b83ed0b19c5ed88f791f8bbec53f4e05a91752e",
+                "cb94c33935c6c06245e285f9d27df810ffc50d3f60a56c61fd551b319269b97e")
     if sha256(code.encode()).hexdigest() != expected[int(bool(training))]:
         raise RuntimeError("Full4 native source mismatch. Check the package revision.")
     return code
@@ -94,7 +95,109 @@ def _inputs(b):
     return anchors,centres,counts
 
 
-def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0, bufs=None, fresh_o=True):
+def _normalize_rope_tensor(t, T, device, torch, *, rotary_dim=None):
+    if not isinstance(t, torch.Tensor):
+        raise ValueError('cos/sin must be CUDA float32 or bfloat16 tensors')
+    if t.dtype not in (torch.float32, torch.bfloat16) or not t.is_cuda or t.device != device:
+        raise ValueError('cos/sin must be CUDA float32 or bfloat16 on the same device as Q')
+    if t.ndim == 2 and t.shape[0] == T:
+        out = t
+    elif t.ndim == 3 and ((t.shape[0] == 1 and t.shape[1] == T) or (t.shape[0] == T and t.shape[1] == 1)):
+        out = t.reshape(T, t.shape[-1])
+    elif t.ndim == 4 and t.shape[0] == 1 and t.shape[1] == T and t.shape[2] == 1:
+        out = t.reshape(T, t.shape[-1])
+    else:
+        raise ValueError(f'expected cos/sin shape [T, D_r] (or broadcast [1,T,1,D_r]) for T={T}, got {tuple(t.shape)}')
+    cs_w = int(out.shape[-1])
+    rd = cs_w if rotary_dim is None else int(rotary_dim)
+    if rd not in (32, 64, 96, 128) or (cs_w != rd and cs_w * 2 != rd):
+        raise ValueError(f'fused RoPE supports rotary_dim in (32, 64, 96, 128) with width rd or rd/2, got width={cs_w}, rotary_dim={rd}')
+    if not out.is_contiguous():
+        out = out.contiguous()
+    if out.data_ptr() % 16 != 0:
+        out = out.clone()
+    return out, rd
+
+
+def _check_norm_weight(w, device, torch):
+    if w is None:
+        return None
+    if (not isinstance(w, torch.Tensor) or w.shape != (128,)
+            or w.dtype not in (torch.bfloat16, torch.float32)
+            or not w.is_cuda or w.device != device):
+        raise ValueError('RMSNorm weight must be CUDA bfloat16/float32 [128] on the same device as Q')
+    if not w.is_contiguous() or (w.data_ptr() % 16) != 0:
+        w = w.contiguous()
+    return w
+
+
+def _check_qknorm_rope(
+    q, k, q_norm_weight, k_norm_weight, q_norm_eps, k_norm_eps, cos, sin, apply_norm, torch, *, rotary_dim=None
+):
+    has_norm_w = (q_norm_weight is not None) or (k_norm_weight is not None)
+    has_rope = (cos is not None) or (sin is not None)
+    if apply_norm is None:
+        apply_norm = has_norm_w
+    else:
+        apply_norm = bool(apply_norm)
+    if not apply_norm and not has_rope:
+        return None
+    for eps_val, name in ((q_norm_eps, 'q_norm_eps'), (k_norm_eps, 'k_norm_eps')):
+        if isinstance(eps_val, bool) or not isinstance(eps_val, Real) or not math.isfinite(eps_val) or eps_val < 0:
+            raise ValueError(f'{name} must be a non-negative finite real scalar')
+    qw = _check_norm_weight(q_norm_weight, q.device, torch) if apply_norm else None
+    kw = _check_norm_weight(k_norm_weight, q.device, torch) if apply_norm else None
+    if has_rope:
+        if cos is None or sin is None:
+            raise ValueError('cos and sin must both be provided for fused RoPE')
+        if q.size(1) != k.size(1):
+            raise ValueError('fused RoPE requires self-attention (Tq == Tk)')
+        cos_2d, rd = _normalize_rope_tensor(cos, q.size(1), q.device, torch, rotary_dim=rotary_dim)
+        sin_2d, _ = _normalize_rope_tensor(sin, q.size(1), q.device, torch, rotary_dim=rd)
+        if cos_2d.shape != sin_2d.shape or cos_2d.dtype != sin_2d.dtype:
+            raise ValueError('cos and sin must have matching shape and dtype')
+    else:
+        cos_2d = sin_2d = None
+        rd = 0
+    return (apply_norm, qw, kw, float(q_norm_eps), float(k_norm_eps), cos_2d, sin_2d, rd)
+
+
+def qknorm_rope(
+    x, *, weight=None, eps=1e-6, cos=None, sin=None, rotary_dim=None, apply_norm=True, order=None, out=None, module=None
+):
+    """Apply fused per-head D=128 RMSNorm + Partial/Full RoPE (and optional 1D order gather) on SM103a."""
+    import torch
+    from .runtime import run_qknorm_rope
+    if (not isinstance(x, torch.Tensor) or x.ndim != 4 or x.shape[0] != 1 or x.shape[3] != 128
+            or x.dtype != torch.bfloat16 or not x.is_cuda or not x.is_contiguous() or x.data_ptr() % 16):
+        raise ValueError('expected aligned contiguous CUDA BF16 [1, T, H, 128]')
+    if isinstance(eps, bool) or not isinstance(eps, Real) or not math.isfinite(eps) or eps < 0:
+        raise ValueError('eps must be a non-negative finite real scalar')
+    w = _check_norm_weight(weight, x.device, torch) if apply_norm else None
+    if (cos is None) != (sin is None):
+        raise ValueError('cos and sin must both be provided or both None')
+    if cos is not None:
+        cos_2d, rd = _normalize_rope_tensor(cos, x.size(1), x.device, torch, rotary_dim=rotary_dim)
+        sin_2d, _ = _normalize_rope_tensor(sin, x.size(1), x.device, torch, rotary_dim=rd)
+        if cos_2d.shape != sin_2d.shape or cos_2d.dtype != sin_2d.dtype:
+            raise ValueError('cos and sin must have matching shape and dtype')
+    else:
+        cos_2d = sin_2d = None
+        rd = 0
+    ord_i32 = None
+    if order is not None:
+        if not isinstance(order, torch.Tensor) or order.shape != (x.size(1),) or not order.is_cuda or order.device != x.device:
+            raise ValueError('order must be a 1D CUDA int32/int64 tensor of length T on the same device as x')
+        ord_i32 = order if (order.dtype == torch.int32 and order.is_contiguous()) else order.to(torch.int32).contiguous()
+    if out is None:
+        out = torch.empty_like(x)
+    mod = module if module is not None else load()
+    return run_qknorm_rope(
+        mod, x, out, order=ord_i32, apply_norm=apply_norm, weight=w, eps=eps, cos=cos_2d, sin=sin_2d, rotary_dim=rd
+    )
+
+
+def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0, bufs=None, fresh_o=True, qk_fuse=None):
     import torch
     from .runtime import alloc_true512_bufs, prepare_moments, run_prep
     h, tq, tk = q.size(2), q.size(1), k.size(1)
@@ -110,7 +213,7 @@ def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0, bufs=None, fresh_o=
             b["o"] = torch.empty((1, tq, h, 128), dtype=torch.bfloat16, device=q.device)
     else:
         b = alloc_true512_bufs(tq, tk, h, q.device, route_output=False)
-    run_prep(module, q, k, v, b, prefix, perm=perm, p_pin=p_pin)
+    run_prep(module, q, k, v, b, prefix, perm=perm, p_pin=p_pin, qk_fuse=qk_fuse)
     prepare_moments(module, b, prefix=prefix)
     return b
 
@@ -127,13 +230,24 @@ def _check_perm(perm, p_pin, q, k, torch):
         raise ValueError('perm must be contiguous CUDA int32 [H, T - p_pin] on the same device as Q')
 
 
-def _run(arm,q,k,v,beta,*,prefix=0,return_state=False,perm=None,p_pin=0):
+def _run(
+    arm, q, k, v, beta, *,
+    prefix=0, return_state=False, perm=None, p_pin=0,
+    q_norm_weight=None, k_norm_weight=None, q_norm_eps=1e-6, k_norm_eps=1e-6,
+    cos=None, sin=None, rotary_dim=None, apply_norm=None,
+):
     import torch
     from . import saved
     from .runtime import run_core
     _check(q,k,v,beta,prefix,torch)
+    qk_fuse = _check_qknorm_rope(
+        q, k, q_norm_weight, k_norm_weight, q_norm_eps, k_norm_eps, cos, sin, apply_norm, torch,
+        rotary_dim=rotary_dim,
+    )
     grad = torch.is_grad_enabled() and any(x.requires_grad for x in (q,k,v))
     save = grad or bool(return_state)
+    if qk_fuse is not None and grad:
+        raise ValueError('fused QK-Norm/RoPE prep is inference-only (disable autograd)')
     if perm is not None:
         if save:
             raise ValueError('zero-copy perm is currently deploy-only (grad/return_state not supported)')
@@ -144,7 +258,7 @@ def _run(arm,q,k,v,beta,*,prefix=0,return_state=False,perm=None,p_pin=0):
             module = load_perm()
         else:
             module = _load(arm,save)
-        b = _prepare(module,q,k,v,prefix,perm=perm,p_pin=p_pin)
+        b = _prepare(module,q,k,v,prefix,perm=perm,p_pin=p_pin,qk_fuse=qk_fuse)
         if save:
             b,tensors = saved.allocate(b)
             state = State(*tensors)
@@ -156,12 +270,27 @@ def _run(arm,q,k,v,beta,*,prefix=0,return_state=False,perm=None,p_pin=0):
     return (out,state) if return_state else out
 
 
-def attention(q, k, v, beta, *, prefix=0, return_state=False, perm=None, p_pin=0):
+def attention(
+    q, k, v, beta, *,
+    prefix=0, return_state=False, perm=None, p_pin=0,
+    q_norm_weight=None, k_norm_weight=None, q_norm_eps=1e-6, k_norm_eps=1e-6,
+    cos=None, sin=None, rotary_dim=None, apply_norm=None,
+):
     """Run Full4 on contiguous CUDA BF16 [1, T, H, 128].
 
     beta is a fixed threshold coefficient. prefix forces selection of the
     intersecting leading K64 blocks (pass prefix=T_k for 0% sparsity dense 4-bit).
     Passing optional `perm` (int32 [H, T - p_pin]) and `p_pin` (multiple of 128)
     fuses token permutation zero-copy into Prep & Core.
+    Passing optional `q_norm_weight`/`k_norm_weight` and/or `cos`/`sin`
+    (rotary_dim in {32, 64, 96, 128}; full [T, rd] or symmetric half [T, rd//2])
+    fuses per-head D=128 RMSNorm + Partial/Full RoPE directly into prep_k64 and
+    prep_q4_and_q8bar with zero extra HBM passes.
     """
-    return _run(DEFAULT_ARM,q,k,v,beta,prefix=prefix,return_state=return_state,perm=perm,p_pin=p_pin)
+    return _run(
+        DEFAULT_ARM, q, k, v, beta,
+        prefix=prefix, return_state=return_state, perm=perm, p_pin=p_pin,
+        q_norm_weight=q_norm_weight, k_norm_weight=k_norm_weight,
+        q_norm_eps=q_norm_eps, k_norm_eps=k_norm_eps,
+        cos=cos, sin=sin, rotary_dim=rotary_dim, apply_norm=apply_norm,
+    )

@@ -2844,6 +2844,70 @@ void f4_true512_prep(
     C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
+static inline void check_norm_weight_ptrs(
+    const torch::Tensor& W, torch::Device dev, const char* name,
+    const __nv_bfloat16*& w_bf, const float*& w_fp)
+{
+    w_bf = nullptr;
+    w_fp = nullptr;
+    if (W.numel() == 0) return;
+    TORCH_CHECK(W.is_cuda() && W.device() == dev && W.is_contiguous(),
+                name, " must be a contiguous CUDA tensor on the active device");
+    TORCH_CHECK(W.dim() == 1 && W.size(0) == 128,
+                name, " must have shape [128]");
+    TORCH_CHECK((uintptr_t(W.data_ptr()) & 15) == 0,
+                name, " must be 16-byte aligned");
+    if (W.scalar_type() == torch::kBFloat16) {
+        w_bf = reinterpret_cast<const __nv_bfloat16*>(W.data_ptr<at::BFloat16>());
+    } else if (W.scalar_type() == torch::kFloat32) {
+        w_fp = W.data_ptr<float>();
+    } else {
+        TORCH_CHECK(false, name, " must have dtype bfloat16 or float32, got ", W.scalar_type());
+    }
+}
+
+static inline void check_rope_table_ptrs(
+    const torch::Tensor& Cos, const torch::Tensor& Sin, int T, int64_t rot_dim_arg, torch::Device dev,
+    int& rot_dim, bool& half_cs,
+    const __nv_bfloat16*& c_bf, const float*& c_fp,
+    const __nv_bfloat16*& s_bf, const float*& s_fp)
+{
+    c_bf = s_bf = nullptr;
+    c_fp = s_fp = nullptr;
+    rot_dim = 0;
+    half_cs = false;
+    const bool has_cos = Cos.numel() > 0, has_sin = Sin.numel() > 0;
+    TORCH_CHECK(has_cos == has_sin, "Cos and Sin must both be provided or both be empty");
+    if (!has_cos) {
+        TORCH_CHECK(rot_dim_arg == 0, "rot_dim must be 0 when Cos/Sin are empty, got ", rot_dim_arg);
+        return;
+    }
+    TORCH_CHECK(Cos.is_cuda() && Cos.device() == dev && Cos.is_contiguous() &&
+                Sin.is_cuda() && Sin.device() == dev && Sin.is_contiguous(),
+                "Cos and Sin must be contiguous CUDA tensors on the active device");
+    TORCH_CHECK(Cos.dim() == 2 && Sin.dim() == 2 && Cos.sizes() == Sin.sizes(),
+                "Cos and Sin must be 2D tensors with identical shape [T, width]");
+    TORCH_CHECK(Cos.size(0) >= T, "Cos/Sin length must be >= T (", T, "), got ", Cos.size(0));
+    TORCH_CHECK(Cos.scalar_type() == Sin.scalar_type(), "Cos and Sin must have matching dtype");
+    TORCH_CHECK((uintptr_t(Cos.data_ptr()) & 15) == 0 && (uintptr_t(Sin.data_ptr()) & 15) == 0,
+                "Cos and Sin must be 16-byte aligned");
+    const int cs_w = (int)Cos.size(1);
+    rot_dim = (rot_dim_arg > 0) ? (int)rot_dim_arg : cs_w;
+    half_cs = (cs_w * 2 == rot_dim);
+    TORCH_CHECK(rot_dim == 32 || rot_dim == 64 || rot_dim == 96 || rot_dim == 128,
+                "rotary_dim must be in {32, 64, 96, 128}, got ", rot_dim);
+    TORCH_CHECK(cs_w == rot_dim || half_cs, "Cos/Sin width must equal rot_dim or rot_dim/2");
+    if (Cos.scalar_type() == torch::kBFloat16) {
+        c_bf = reinterpret_cast<const __nv_bfloat16*>(Cos.data_ptr<at::BFloat16>());
+        s_bf = reinterpret_cast<const __nv_bfloat16*>(Sin.data_ptr<at::BFloat16>());
+    } else if (Cos.scalar_type() == torch::kFloat32) {
+        c_fp = Cos.data_ptr<float>();
+        s_fp = Sin.data_ptr<float>();
+    } else {
+        TORCH_CHECK(false, "Cos and Sin must have dtype bfloat16 or float32, got ", Cos.scalar_type());
+    }
+}
+
 void f4_true512_prep_qknorm_rope(
     torch::Tensor Q, torch::Tensor K, torch::Tensor V,
     torch::Tensor Q4_pack, torch::Tensor K64_data, torch::Tensor SFK64, torch::Tensor SFK256,
@@ -2859,6 +2923,16 @@ void f4_true512_prep_qknorm_rope(
 {
     (void)pfx_tokens;
     c10::cuda::CUDAGuard guard(Q.device()); auto st = at::cuda::getCurrentCUDAStream();
+    TORCH_CHECK(Q.is_cuda() && Q.is_contiguous() && Q.scalar_type() == torch::kBFloat16 && Q.dim() == 4 && Q.size(0) == 1 && Q.size(3) == 128 &&
+                (uintptr_t(Q.data_ptr()) & 15) == 0,
+                "Q must be 16-byte aligned contiguous CUDA BF16 [1, T_q, H, 128]");
+    TORCH_CHECK(K.is_cuda() && K.device() == Q.device() && K.is_contiguous() && K.scalar_type() == torch::kBFloat16 &&
+                K.dim() == 4 && K.size(0) == 1 && K.size(2) == Q.size(2) && K.size(3) == 128 &&
+                (uintptr_t(K.data_ptr()) & 15) == 0,
+                "K must be 16-byte aligned contiguous CUDA BF16 [1, T_k, H, 128] on Q's device");
+    TORCH_CHECK(V.is_cuda() && V.device() == Q.device() && V.is_contiguous() && V.scalar_type() == torch::kBFloat16 &&
+                V.sizes() == K.sizes() && (uintptr_t(V.data_ptr()) & 15) == 0,
+                "V must match K shape/dtype/device and be 16-byte aligned");
     auto& ds = get_tv3_state(Q.device().index());
     const int T_q = (int)Q.size(1), T_k = (int)K.size(1), H = (int)Q.size(2);
 #ifdef SOL2_PERM
@@ -2868,18 +2942,16 @@ void f4_true512_prep_qknorm_rope(
     const int NQ = (T_q + 127) / 128, NB64 = (T_k + 63) / 64, NB256 = (T_k + 255) / 256;
     const int NB_A256 = (NB64 + 255) / 256, NB_A128 = (NB64 + 127) / 128;
     const float sl2_d64 = (float)((1.0 / std::sqrt(128.0)) * 1.4426950408889634 / 64.0);
-    const int cs_w = (Cos.numel() > 0) ? (int)Cos.size(Cos.dim() - 1) : 0;
-    const int rot_dim = (cs_w > 0) ? ((rot_dim_arg > 0) ? (int)rot_dim_arg : cs_w) : 0;
-    const bool half_cs = (rot_dim > 0 && cs_w * 2 == rot_dim);
-    TORCH_CHECK(rot_dim == 0 || cs_w == rot_dim || half_cs, "Cos width must equal rot_dim or rot_dim/2");
-    const __nv_bfloat16* qw_bf = (Q_w.numel() > 0 && Q_w.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(Q_w.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         qw_fp = (Q_w.numel() > 0 && Q_w.scalar_type() == torch::kFloat32)  ? Q_w.data_ptr<float>() : nullptr;
-    const __nv_bfloat16* kw_bf = (K_w.numel() > 0 && K_w.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(K_w.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         kw_fp = (K_w.numel() > 0 && K_w.scalar_type() == torch::kFloat32)  ? K_w.data_ptr<float>() : nullptr;
-    const __nv_bfloat16* c_bf  = (rot_dim > 0 && Cos.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(Cos.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         c_fp  = (rot_dim > 0 && Cos.scalar_type() == torch::kFloat32)  ? Cos.data_ptr<float>() : nullptr;
-    const __nv_bfloat16* s_bf  = (rot_dim > 0 && Sin.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(Sin.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         s_fp  = (rot_dim > 0 && Sin.scalar_type() == torch::kFloat32)  ? Sin.data_ptr<float>() : nullptr;
+    if (Cos.numel() > 0 || Sin.numel() > 0) {
+        TORCH_CHECK(T_q == T_k, "fused RoPE requires self-attention (T_q == T_k)");
+    }
+    const __nv_bfloat16 *qw_bf = nullptr, *kw_bf = nullptr, *c_bf = nullptr, *s_bf = nullptr;
+    const float *qw_fp = nullptr, *kw_fp = nullptr, *c_fp = nullptr, *s_fp = nullptr;
+    int rot_dim = 0;
+    bool half_cs = false;
+    check_norm_weight_ptrs(Q_w, Q.device(), "Q_w", qw_bf, qw_fp);
+    check_norm_weight_ptrs(K_w, Q.device(), "K_w", kw_bf, kw_fp);
+    check_rope_table_ptrs(Cos, Sin, T_q, rot_dim_arg, Q.device(), rot_dim, half_cs, c_bf, c_fp, s_bf, s_fp);
     cudaEventRecord(ds.ev_in, st);
     cudaStreamWaitEvent(ds.st_v, ds.ev_in, 0);
     prep_v64_true512_kernel<<<dim3(NB256 * 4, H), 256, 0, ds.st_v>>>(
@@ -2923,27 +2995,27 @@ void f4_qknorm_rope_bthd(
     bool apply_norm, torch::Tensor W, double eps, torch::Tensor Cos, torch::Tensor Sin, int64_t rot_dim_arg)
 {
     c10::cuda::CUDAGuard guard(X.device()); auto st = at::cuda::getCurrentCUDAStream();
-    TORCH_CHECK(X.is_cuda() && X.is_contiguous() && X.scalar_type() == torch::kBFloat16 && X.dim() == 4 && X.size(0) == 1 && X.size(3) == 128,
-                "X must be contiguous CUDA BF16 [1, T, H, 128]");
-    TORCH_CHECK(Out.is_cuda() && Out.device() == X.device() && Out.is_contiguous() && Out.scalar_type() == torch::kBFloat16 && Out.sizes() == X.sizes(),
-                "Out must match X shape/dtype/device");
+    TORCH_CHECK(X.is_cuda() && X.is_contiguous() && X.scalar_type() == torch::kBFloat16 && X.dim() == 4 && X.size(0) == 1 && X.size(3) == 128 &&
+                (uintptr_t(X.data_ptr()) & 15) == 0,
+                "X must be 16-byte aligned contiguous CUDA BF16 [1, T, H, 128]");
+    TORCH_CHECK(Out.is_cuda() && Out.device() == X.device() && Out.is_contiguous() && Out.scalar_type() == torch::kBFloat16 && Out.sizes() == X.sizes() &&
+                (uintptr_t(Out.data_ptr()) & 15) == 0,
+                "Out must match X shape/dtype/device and be 16-byte aligned");
     const int T = (int)X.size(1), H = (int)X.size(2), NB8 = (T + 7) / 8;
-    const int cs_w = (Cos.numel() > 0) ? (int)Cos.size(Cos.dim() - 1) : 0;
-    const int rot_dim = (cs_w > 0) ? ((rot_dim_arg > 0) ? (int)rot_dim_arg : cs_w) : 0;
-    const bool half_cs = (rot_dim > 0 && cs_w * 2 == rot_dim);
-    TORCH_CHECK(rot_dim == 0 || cs_w == rot_dim || half_cs, "Cos width must equal rot_dim or rot_dim/2");
+    TORCH_CHECK(NB8 <= 65535, "qknorm_rope supports at most 524280 tokens (gridDim.y <= 65535), got ", T);
     if (Order.numel() > 0) {
         TORCH_CHECK(Order.is_cuda() && Order.device() == X.device() && Order.is_contiguous() &&
                     Order.scalar_type() == torch::kInt32 && Order.dim() == 1 && Order.size(0) == T,
                     "Order must be contiguous CUDA int32 [T] on the same device as X");
+        TORCH_CHECK(Out.data_ptr() != X.data_ptr(), "Out must not alias X when Order is provided");
     }
     const int32_t* ord_p = (Order.numel() > 0) ? Order.data_ptr<int32_t>() : nullptr;
-    const __nv_bfloat16* w_bf = (W.numel() > 0 && W.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(W.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         w_fp = (W.numel() > 0 && W.scalar_type() == torch::kFloat32)  ? W.data_ptr<float>() : nullptr;
-    const __nv_bfloat16* c_bf = (rot_dim > 0 && Cos.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(Cos.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         c_fp = (rot_dim > 0 && Cos.scalar_type() == torch::kFloat32)  ? Cos.data_ptr<float>() : nullptr;
-    const __nv_bfloat16* s_bf = (rot_dim > 0 && Sin.scalar_type() == torch::kBFloat16) ? reinterpret_cast<const __nv_bfloat16*>(Sin.data_ptr<at::BFloat16>()) : nullptr;
-    const float*         s_fp = (rot_dim > 0 && Sin.scalar_type() == torch::kFloat32)  ? Sin.data_ptr<float>() : nullptr;
+    const __nv_bfloat16 *w_bf = nullptr, *c_bf = nullptr, *s_bf = nullptr;
+    const float *w_fp = nullptr, *c_fp = nullptr, *s_fp = nullptr;
+    int rot_dim = 0;
+    bool half_cs = false;
+    check_norm_weight_ptrs(W, X.device(), "W", w_bf, w_fp);
+    check_rope_table_ptrs(Cos, Sin, T, rot_dim_arg, X.device(), rot_dim, half_cs, c_bf, c_fp, s_bf, s_fp);
     auto launch = [&](auto rot_tag) {
         constexpr int RD = decltype(rot_tag)::value;
         qknorm_rope_bthd_kernel<RD><<<dim3(H, NB8), 256, 0, st>>>(

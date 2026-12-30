@@ -211,6 +211,64 @@ class TestMiniMaxH3SolAttn2(unittest.TestCase):
         words = torch.tensor([[[0b111111], [0b000111], [0b001011]]], dtype=torch.uint32)
         self.assertAlmostEqual(_sm120_video_density(words, nb=6, skip=1, sink=2), 0.25, places=6)
 
+    def test_fused_order_cache_invalidation_and_k64bar_non_refresh_guard(self):
+        from types import SimpleNamespace
+
+        T, H, p = 256, 2, 128
+        q = torch.zeros(1, T, H, 128, dtype=torch.bfloat16)
+        k = torch.zeros_like(q)
+        v = torch.zeros_like(q)
+        qk_fuse = (True, None, None, 1e-6, 1e-6, None, None, 0)
+        seen_perms = []
+
+        def _make_op(arm: str):
+            op = SolAttn2H3Operator.__new__(SolAttn2H3Operator)
+            op.arm = arm
+            op.cap = (10, 3)
+            op.dense_calls = 0
+            op.prefix_bf16 = False
+            op.uses_perm = arm != "raster"
+            op.refresh_calls = set()
+            op.states = {0: object()}
+            op.perms = {0: torch.arange(T - p, dtype=torch.int32).unsqueeze(0).expand(H, -1).contiguous()}
+            op._composed_perms = {}
+            op._order_perm = None
+            op._order_ref = None
+            op._mod_perm = object()
+            op._mod_plain = object()
+            op._pending = []
+            op._pending_call = None
+            op.backend = SimpleNamespace(
+                api=SimpleNamespace(_check_perm=lambda *a, **kw: None)
+            )
+            op._build_qk_fuse = lambda *a, **kw: qk_fuse
+            op._ensure_perm_mod = lambda: op._mod_perm
+            op._get_perm = lambda q_, k_, *, prefix, layer, call_index: (op.perms[layer], p)
+            op._run_sm103_sparse = lambda mod, q_, k_, v_, *, p, perm, p_pin, layer, call_index, qk_fuse: (
+                seen_perms.append(perm.clone()) or q_
+            )
+            return op
+
+        # 1) raster: holds strong tensor reference (_order_ref) and rebuilds when a distinct order tensor is passed.
+        op_raster = _make_op("raster")
+        order_a = torch.arange(T, dtype=torch.int32)
+        order_b = torch.arange(T - 1, -1, -1, dtype=torch.int32)
+        op_raster(q, k, v, prefix_tokens=p, layer=0, call_index=1, q_norm=object(), order=order_a)
+        self.assertIs(op_raster._order_ref, order_a)
+        op_raster(q, k, v, prefix_tokens=p, layer=0, call_index=2, q_norm=object(), order=order_b)
+        self.assertIs(op_raster._order_ref, order_b)
+        self.assertTrue(torch.equal(seen_perms[-2][0], order_a))
+        self.assertTrue(torch.equal(seen_perms[-1][0], order_b))
+
+        # 2) k64bar_hier non-refresh step when _composed_perms[layer] is missing or order changed must not KeyError.
+        op_k64 = _make_op("k64bar_hier")
+        op_k64(q, k, v, prefix_tokens=p, layer=0, call_index=1, q_norm=object(), order=order_a)
+        self.assertIn(0, op_k64._composed_perms)
+        self.assertIs(op_k64._composed_perms[0][0], order_a)
+        op_k64(q, k, v, prefix_tokens=p, layer=0, call_index=2, q_norm=object(), order=order_b)
+        self.assertIs(op_k64._composed_perms[0][0], order_b)
+        self.assertTrue(torch.equal(seen_perms[-1][0], order_b))
+
     def test_cpu_metrics_smoke(self):
         x = torch.rand(6, 3, 32, 32)
         self.assertEqual(psnr_val(x, x), 99.0)

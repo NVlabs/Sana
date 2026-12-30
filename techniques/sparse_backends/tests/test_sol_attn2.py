@@ -373,3 +373,94 @@ def test_sm103_fused_qknorm_rope_parity():
         cos=cos96[:, :48].contiguous(), sin=sin96[:, :48].contiguous(), rotary_dim=96,
     )
     assert torch.equal(out_zero_copy_h, out_expected), "half-width composed order+perm+qknorm+rope must be bitwise exact"
+
+    # 3) Two-stage H3-style BF16 RMSNorm -> BF16 rotary parity (two BF16 roundings vs fused single rounding)
+    def _h3_two_stage_bf16(x: torch.Tensor, w: torch.Tensor, cos_t: torch.Tensor, sin_t: torch.Tensor):
+        norm = torch.nn.RMSNorm(128, eps=eps, elementwise_affine=True, device=x.device, dtype=torch.bfloat16)
+        with torch.no_grad():
+            norm.weight.copy_(w)
+        xn = norm(x)
+        rd = cos_t.shape[-1]
+        half = rd // 2
+        xr = xn[..., :rd].float()
+        rot = torch.cat((-xr[..., half:], xr[..., :half]), dim=-1)
+        c = cos_t.float().view(1, x.shape[1], 1, rd)
+        s = sin_t.float().view(1, x.shape[1], 1, rd)
+        return torch.cat(((xr * c + rot * s).to(torch.bfloat16), xn[..., rd:]), dim=-1).contiguous()
+
+    q_h3 = _h3_two_stage_bf16(q, qw, cos96, sin96)
+    k_h3 = _h3_two_stage_bf16(k, kw, cos96, sin96)
+    q_fused_96 = sm103_api.qknorm_rope(q, weight=qw, eps=eps, cos=cos96, sin=sin96)
+    k_fused_96 = sm103_api.qknorm_rope(k, weight=kw, eps=eps, cos=cos96, sin=sin96)
+    for got, ref, tag in ((q_fused_96, q_h3, "Q"), (k_fused_96, k_h3, "K")):
+        rel = ((got.float() - ref.float()).norm() / ref.float().norm().clamp_min(1e-6)).item()
+        cos_s = F.cosine_similarity(got.float().flatten(), ref.float().flatten(), dim=0).item()
+        assert (got.float() - ref.float()).abs().max().item() <= 5e-2
+        assert rel < 5e-3 and cos_s > 0.9999, f"H3 two-stage {tag} mismatch: rel={rel:.5f}, cos={cos_s:.6f}"
+    # Exact BF16 SDPA isolates single vs two-stage BF16 rounding; 4-bit attention verifies end-to-end parity.
+    sdpa_staged = F.scaled_dot_product_attention(q_h3.transpose(1, 2), k_h3.transpose(1, 2), v.transpose(1, 2)).transpose(1, 2)
+    sdpa_fused = F.scaled_dot_product_attention(
+        q_fused_96.transpose(1, 2), k_fused_96.transpose(1, 2), v.transpose(1, 2)
+    ).transpose(1, 2)
+    sdpa_rel = ((sdpa_fused.float() - sdpa_staged.float()).norm() / sdpa_staged.float().norm().clamp_min(1e-6)).item()
+    sdpa_cos = F.cosine_similarity(sdpa_fused.float().flatten(), sdpa_staged.float().flatten(), dim=0).item()
+    assert sdpa_rel < 5e-3 and sdpa_cos > 0.9999, f"H3 SDPA rounding delta too large: rel={sdpa_rel:.5f}, cos={sdpa_cos:.6f}"
+    out_h3_staged = sol_attn2.attention(q_h3, k_h3, v, 0.0, prefix=T)
+    out_h3_fused = sol_attn2.attention(
+        q, k, v, 0.0, prefix=T, q_norm_weight=qw, k_norm_weight=kw,
+        q_norm_eps=eps, k_norm_eps=eps, cos=cos96, sin=sin96,
+    )
+    rel_fused_sdpa = ((out_h3_fused.float() - sdpa_staged.float()).norm() / sdpa_staged.float().norm().clamp_min(1e-6)).item()
+    rel_staged_sdpa = ((out_h3_staged.float() - sdpa_staged.float()).norm() / sdpa_staged.float().norm().clamp_min(1e-6)).item()
+    h3_rel = ((out_h3_fused.float() - out_h3_staged.float()).norm() / out_h3_staged.float().norm().clamp_min(1e-6)).item()
+    h3_cos = F.cosine_similarity(out_h3_fused.float().flatten(), out_h3_staged.float().flatten(), dim=0).item()
+    assert abs(rel_fused_sdpa - rel_staged_sdpa) < 0.01, (
+        f"fused vs staged accuracy drift vs SDPA: fused={rel_fused_sdpa:.4f}, staged={rel_staged_sdpa:.4f}"
+    )
+    assert h3_rel < 0.10 and h3_cos > 0.995, f"H3 two-stage BF16 4-bit parity failed: rel={h3_rel:.4f}, cos={h3_cos:.5f}"
+
+    # 4) Contiguous-but-misaligned norm weight slice must be cloned to 16-byte alignment cleanly
+    w_buf = torch.zeros(130, device="cuda", dtype=torch.bfloat16)
+    w_buf[1:129] = qw
+    qw_misaligned = w_buf[1:129]
+    assert qw_misaligned.is_contiguous() and (qw_misaligned.data_ptr() % 16) != 0
+    q_mis = sm103_api.qknorm_rope(q, weight=qw_misaligned, eps=eps, cos=cos96, sin=sin96)
+    assert torch.equal(q_mis, q_fused_96)
+
+    # 5) Negative Python & C++ binding checks (alias with order, bad weight dtype/len, mismatched cos/sin, token cap)
+    with pytest.raises(ValueError, match="alias"):
+        sm103_api.qknorm_rope(q, weight=qw, eps=eps, cos=cos96, sin=sin96, order=order, out=q)
+
+    mod = sm103_api.load()
+    empty_bf = torch.empty((0,), dtype=torch.bfloat16, device="cuda")
+    empty_i32 = torch.empty((0,), dtype=torch.int32, device="cuda")
+    out_tmp = torch.empty_like(q)
+    with pytest.raises(RuntimeError):
+        mod.qknorm_rope(q, q, order_i32, True, qw, eps, cos96, sin96, 96)
+    with pytest.raises(RuntimeError):
+        mod.qknorm_rope(q, out_tmp, empty_i32, True, qw.to(torch.float16), eps, cos96, sin96, 96)
+    with pytest.raises(RuntimeError):
+        mod.qknorm_rope(q, out_tmp, empty_i32, True, qw[:64].contiguous(), eps, cos96, sin96, 96)
+    with pytest.raises(RuntimeError):
+        mod.qknorm_rope(q, out_tmp, empty_i32, True, qw, eps, cos96, sin96.to(torch.bfloat16), 96)
+    with pytest.raises(RuntimeError):
+        mod.qknorm_rope(q, out_tmp, empty_i32, True, empty_bf, eps, cos96, empty_bf, 96)
+    from sol_attn2.sm103.runtime import alloc_true512_bufs
+    bufs = alloc_true512_bufs(T, T, H, q.device, route_output=False)
+    with pytest.raises(RuntimeError):
+        mod.prep_qknorm_rope(
+            q, k, v, bufs["q4"], bufs["k64"], bufs["sfk64"], bufs["sfk256"], bufs["v64t"],
+            bufs["k64b"], bufs["v64b"], bufs["kc256"], bufs["vc4t"], bufs["kmean"], bufs["kvar"],
+            bufs["q8mu"], bufs["rdev"], bufs["hdev"], prefix, True,
+            True, qw.to(torch.float16), kw, eps, eps, cos96, sin96, 96,
+        )
+    with pytest.raises(RuntimeError):
+        mod.prep_qknorm_rope(
+            q, k, v, bufs["q4"], bufs["k64"], bufs["sfk64"], bufs["sfk256"], bufs["v64t"],
+            bufs["k64b"], bufs["v64b"], bufs["kc256"], bufs["vc4t"], bufs["kmean"], bufs["kvar"],
+            bufs["q8mu"], bufs["rdev"], bufs["hdev"], prefix, True,
+            True, qw, kw, eps, eps, cos96, sin96.to(torch.bfloat16), 96,
+        )
+    with pytest.raises(ValueError, match="524280"):
+        x_huge = torch.empty((1, 524281, 1, 128), dtype=torch.bfloat16, device="cuda")
+        sm103_api.qknorm_rope(x_huge, weight=qw, eps=eps)

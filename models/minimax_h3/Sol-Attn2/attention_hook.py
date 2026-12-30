@@ -218,9 +218,9 @@ class SolAttn2H3Operator:
 
         self.states: dict[int, object] = {}
         self.perms: dict[int, torch.Tensor] = {}
-        self._composed_perms: dict[int, torch.Tensor] = {}
+        self._composed_perms: dict[int, tuple[torch.Tensor, torch.Tensor]] = {}
         self._order_perm: torch.Tensor | None = None
-        self._order_id: int | None = None
+        self._order_ref: torch.Tensor | None = None
         self._rotary_cache: tuple | None = None
         self.records: dict[tuple[int, int], tuple[float, float, float]] = {}
         self._betas: dict[int, float] = {}
@@ -241,7 +241,7 @@ class SolAttn2H3Operator:
         self._bufs = None
         self._ec_gpu = None
         self._order_perm = None
-        self._order_id = None
+        self._order_ref = None
         self._rotary_cache = None
         self._composed_perms.clear()
 
@@ -538,12 +538,12 @@ class SolAttn2H3Operator:
                     if order is not None and perm is not None:
                         comp = _compose_order_perm(order, perm, p_pin, H)
                         self.backend.api._check_perm(comp, 0, q, k, torch, prefix=p, check_bounds=True)
-                        self._composed_perms[layer] = comp
+                        self._composed_perms[layer] = (order, comp)
                     if not needs_backfill:
                         if order is not None:
                             # Composed perm reads raw Q/K/V/COS/SIN and scatters raw O directly (0 V/O copies).
                             del k_ord, q_ord
-                            comp = self._composed_perms[layer]
+                            comp = self._composed_perms[layer][1]
                             return self._run_sm103_sparse(
                                 self._mod_perm, q, k, v, p=p, perm=comp, p_pin=0,
                                 layer=layer, call_index=call_index, qk_fuse=qk_fuse,
@@ -572,21 +572,25 @@ class SolAttn2H3Operator:
                 if order is not None:
                     mod = self._ensure_perm_mod()
                     if self.arm == "raster":
-                        if self._order_perm is None or self._order_id != id(order) or self._order_perm.shape != (H, q.size(1)):
+                        if (
+                            self._order_perm is None
+                            or self._order_ref is not order
+                            or self._order_perm.shape != (H, q.size(1))
+                        ):
                             comp = _compose_order_perm(order, None, 0, H)
                             self.backend.api._check_perm(comp, 0, q, k, torch, prefix=p, check_bounds=True)
                             self._order_perm = comp
-                            self._order_id = id(order)
+                            self._order_ref = order
                         comp = self._order_perm
-                    elif self.arm == "cube444":
-                        if layer not in self._composed_perms:
+                    else:
+                        cached = self._composed_perms.get(layer)
+                        if cached is None or cached[0] is not order or cached[1].shape != (H, q.size(1)):
                             perm, p_pin = self._get_perm(q, k, prefix=p, layer=layer, call_index=call_index)
                             comp = _compose_order_perm(order, perm, p_pin, H)
                             self.backend.api._check_perm(comp, 0, q, k, torch, prefix=p, check_bounds=True)
-                            self._composed_perms[layer] = comp
-                        comp = self._composed_perms[layer]
-                    else:
-                        comp = self._composed_perms[layer]
+                            self._composed_perms[layer] = (order, comp)
+                        else:
+                            comp = cached[1]
                     return self._run_sm103_sparse(
                         mod, q, k, v, p=p, perm=comp, p_pin=0,
                         layer=layer, call_index=call_index, qk_fuse=qk_fuse,

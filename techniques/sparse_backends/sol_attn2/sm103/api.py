@@ -9,8 +9,8 @@ from typing import NamedTuple
 
 # Default only after both deployment and packed training have been verified.
 DEFAULT_ARM = 'full4'
-DEPLOY_SHA = '6f436016d18adf64745ba805f8f0ad9c51a10cb701b53f186435132c1ff4e004'
-TRAIN_SHA = 'e95b4bbd694c8c0acea5f560635bc5c1aa73216774653d326a8f7fc3369e1ed7'
+DEPLOY_SHA = '0bf128efef48d22f733e4f848ec1dacb0d9b24e145b59dc5a2d73cff244a29a2'
+TRAIN_SHA = '6c694523f702d4295e7d41b14c27038334a9baa79619c80109a5dd61edf8d132'
 K64BAR_SHA = 'b5779446cdad9e8616d6c29523d9b4e6bfa052910c2448692df7329cd5b5e7f2'
 ANCHOR_SHA = '64e7d2a1f7c526065d424d32b267967c75344920a4f07e643278eba481ea7b69'
 SUPPORTED_ROTARY_DIMS = (0, 32, 64, 96, 128)
@@ -127,8 +127,10 @@ def _check_norm_weight(w, device, torch):
             or w.dtype not in (torch.bfloat16, torch.float32)
             or not w.is_cuda or w.device != device):
         raise ValueError('RMSNorm weight must be CUDA bfloat16/float32 [128] on the same device as Q')
-    if not w.is_contiguous() or (w.data_ptr() % 16) != 0:
+    if not w.is_contiguous():
         w = w.contiguous()
+    if (w.data_ptr() % 16) != 0:
+        w = w.clone()
     return w
 
 
@@ -173,6 +175,8 @@ def qknorm_rope(
     if (not isinstance(x, torch.Tensor) or x.ndim != 4 or x.shape[0] != 1 or x.shape[3] != 128
             or x.dtype != torch.bfloat16 or not x.is_cuda or not x.is_contiguous() or x.data_ptr() % 16):
         raise ValueError('expected aligned contiguous CUDA BF16 [1, T, H, 128]')
+    if x.size(1) > 65535 * 8:
+        raise ValueError(f'qknorm_rope supports at most {65535 * 8} tokens (gridDim.y <= 65535), got {x.size(1)}')
     if isinstance(eps, bool) or not isinstance(eps, Real) or not math.isfinite(eps) or eps < 0:
         raise ValueError('eps must be a non-negative finite real scalar')
     w = _check_norm_weight(weight, x.device, torch) if apply_norm else None
@@ -199,6 +203,13 @@ def qknorm_rope(
                 raise ValueError(f'order indices out of bounds for T={x.size(1)}')
     if out is None:
         out = torch.empty_like(x)
+    else:
+        if (not isinstance(out, torch.Tensor) or out.shape != x.shape
+                or out.dtype != torch.bfloat16 or not out.is_cuda or out.device != x.device
+                or not out.is_contiguous() or out.data_ptr() % 16):
+            raise ValueError('out must be aligned contiguous CUDA BF16 with the same shape and device as x')
+        if ord_i32 is not None and out.data_ptr() == x.data_ptr():
+            raise ValueError('out must not alias x when order is provided')
     with torch.cuda.device(x.device), torch.autocast('cuda', enabled=False), torch.no_grad():
         mod = module if module is not None else load()
         return run_qknorm_rope(

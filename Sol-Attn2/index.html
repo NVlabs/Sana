@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#0c160d">
+  <link rel="canonical" href="https://nvlabs.github.io/Sana/Sol-Attn2/">
+  <link rel="preconnect" href="https://huggingface.co">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta property="og:url" content="https://nvlabs.github.io/Sana/Sol-Attn2/">
+  <meta property="og:title" content="Sol-Attn2 — 4-bit sparse attention for video generation">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/cover.jpg">
+  <meta property="og:image:alt" content="Sol-Attn2 over a breaching whale beside a sailing ship">
+  <title>Sol-Attn2 — 4-bit sparse attention for video generation</title>
+  <meta name="description" content="Compare Dense and Sol-Attn2 videos, 2K refinement and 4K images, explore Approximation as Smoothing and Sol-Exp, and compare attention and denoising speedups on NVIDIA Blackwell GPUs.">
+  <link rel="icon" href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/sol.svg" type="image/svg+xml">
+  <link rel="preload" as="image" href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/whale.jpg" fetchpriority="high">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="clips.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="gallery.js"></script>
+  <script defer src="smoothing.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="upRight" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4.5v15l13-7.5Z" fill="currentColor"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.6" d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="split" viewBox="0 0 24 24"><path d="M12 2v20M8 5H3v14h5m8-14h5v14h-5"/></symbol>
+  <symbol id="columns" viewBox="0 0 24 24"><rect x="2" y="5" width="8" height="14" rx="1"/><rect x="14" y="5" width="8" height="14" rx="1"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+  <symbol id="soundOn" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/></symbol>
+  <symbol id="soundOff" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="paper" viewBox="0 0 24 24"><path d="M5 2.5h9l5 5v14H5zM14 3v5h4.5M8.5 12h7m-7 4h5"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16H3V3h12v1"/></symbol>
+  <symbol id="drag" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/></symbol>
+  <symbol id="stepBack" viewBox="0 0 24 24"><path d="M5 5v14m14-1L9 12l10-6Z"/></symbol>
+  <symbol id="stepFwd" viewBox="0 0 24 24"><path d="M19 5v14M5 18l10-6L5 6Z"/></symbol>
+</svg>
+<a class="skip" href="#overview">Skip to overview</a>
+<header id="bar">
+  <div class="wide navwrap">
+    <a class="brand" href="#top"><img src="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/sol.svg" width="30" height="30" alt="">Sol-Attn2</a>
+    <nav aria-label="Main" id="nav">
+      <a href="#overview">Overview</a><a href="#results">Comparisons</a><a href="#method">Method</a><a href="#benchmarks">Benchmarks</a><a href="#citation">Citation</a>
+    </nav>
+    <a class="repo" href="https://github.com/NVlabs/Sana" target="_blank" rel="noopener">SANA on GitHub <svg><use href="#upRight"/></svg></a>
+    <button class="menu" id="menu" aria-label="Menu" aria-controls="nav" aria-expanded="false"><i></i><i></i></button>
+  </div>
+</header>
+<main>
+  <section class="hero" id="top" aria-labelledby="title">
+    <div class="cinema" aria-hidden="true">
+      <video id="reel" muted playsinline preload="metadata" poster="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/whale.jpg"></video>
+      <video id="reelBuffer" muted playsinline preload="none"></video>
+    </div>
+    <div class="intro">
+      <div class="eyebrow">NVIDIA Research</div>
+      <h1 id="title">Sol-Attn<span>2</span></h1>
+      <p class="title-sub">Unifying Attention Sparsification and<br class="title-break"> Quantization for Efficient Video Generation</p>
+      <div class="authors"><p><span>Haopeng Li<sup>*</sup></span>, <span>Jingyu Xin<sup>*</sup></span>, <span>Jincheng Yu<sup>*</sup></span>, <span>Junsong Chen</span>, <span>Yitong Li</span>, <span>Duomin Wang</span>, <span>Ruihua Zhang</span>, <span>Zhiyu Cheng</span>, <span>Zeke Xie</span>, <span>Song Han</span>, <span>Enze Xie</span></p><small><sup>*</sup>Equal contribution</small></div>
+      <div class="actions">
+        <a class="pill primary" href="https://arxiv.org/pdf/2612.45446" target="_blank" rel="noopener"><svg><use href="#paper"/></svg>Read paper<svg class="tiny"><use href="#upRight"/></svg></a>
+        <a class="pill glass" href="https://github.com/NVlabs/Sana/tree/sol-engine/techniques/sparse_backends" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg>Code<svg class="tiny" aria-hidden="true"><use href="#upRight"/></svg></a>
+        <a class="pill glass" id="compareLink" href="#filmCases"><svg><use href="#split"/></svg>Compare videos</a>
+      </div>
+    </div>
+    <div class="reelTools wide">
+      <div class="reelLeft">
+        <button id="reelPlay" class="round" aria-label="Play showcase"><svg><use href="#play"/></svg></button>
+        <button class="round" id="reelSound" type="button" aria-label="Showcase audio" aria-pressed="false"><svg aria-hidden="true"><use href="#soundOff"/></svg></button>
+        <div><div class="reelKicker"><span id="counter">01 / 04</span> · Sol-Attn2</div><span id="reelName">Whale and sail</span></div>
+      </div>
+      <div class="reelRight"><button class="bare" id="reelPrev" aria-label="Previous showcase clip"><svg><use href="#left"/></svg></button>
+        <div id="film" class="film" role="group" aria-label="Showcase clips"></div>
+        <button class="bare" id="reelNext" aria-label="Next showcase clip"><svg><use href="#right"/></svg></button>
+      </div>
+    </div>
+    <div class="timeTrack"><div id="reelProgress"></div></div>
+  </section>
+  <section class="strip" aria-label="Selected speedups on one NVIDIA B300">
+    <div class="inner highlights">
+      <a data-metric="0" href="#benchmarks"><strong>8.3<span>×</span></strong><span>Attention kernel<small>80% sparsity · B300</small></span></a>
+      <a data-metric="3" href="#benchmarks"><strong>2.05<span>×</span></strong><span>Reference to video<small>6 steps · Pika-H3-Flex</small></span></a>
+      <a data-metric="4" href="#benchmarks"><strong>3.32<span>×</span></strong><span>2K refinement<small>3 steps · DiT latency</small></span></a>
+      <a data-metric="6" href="#benchmarks"><strong>4.69<span>×</span></strong><span>Full stack<small>Sol-Engine + W4A4 QAD</small></span></a>
+    </div>
+  </section>
+  <section class="inner overview" id="overview" aria-labelledby="overviewLabel">
+    <div>
+      <div class="tag" id="overviewLabel">Overview</div>
+      <h2>4-bit attention for <br>long videos.</h2>
+      <figure class="speedBrief">
+        <figcaption>Attention speedup <span>One NVIDIA B300</span></figcaption>
+        <div id="overviewBars"></div>
+        <a class="speedSource" href="https://arxiv.org/pdf/2612.45446#page=1" target="_blank" rel="noopener">76.5K tokens · 80% sparsity for both sparse methods <svg><use href="#upRight"/></svg></a>
+      </figure>
+    </div>
+    <div class="abstract">
+      <p>Ten seconds of video can mean more than 70,000 tokens. Even if attention skips most token pairs, two costs remain. The GPU still has to compute softmax and correct for the offsets removed during 4-bit quantization.</p>
+      <p>Sol-Attn2 scores each block once at coarse resolution. The score approximates a skipped block. For a block processed in full, the same score restores the offset shared by its keys.</p>
+      <p>Sol-Exp turns scores directly into 4-bit weights. Together, these changes cut MiniMax H3 denoising time from <strong>380.6 to 219.8 seconds</strong> for a ten-second video on one B300, without retraining.</p>
+      <a class="textlink" href="https://arxiv.org/pdf/2612.45446#page=1" target="_blank" rel="noopener">Read the full abstract <svg><use href="#upRight"/></svg></a>
+    </div>
+  </section>
+  <section class="inner section results" id="results" aria-labelledby="compareTitle">
+    <div class="tag"><b>01</b> Visual comparisons</div>
+    <nav class="jump" aria-label="Comparison collections"><a href="#filmCases">Video generation <span>12</span></a><a href="#refine">2K refinement <span>4</span></a><a href="#images" data-open="image">Text to image <span>3</span></a><a href="#images" data-open="edit">Image editing <span>4</span></a></nav>
+    <div class="sectionHead" id="filmCases">
+      <div><h2 id="compareTitle">Dense vs. Sol-Attn2</h2><p>Play both videos in sync and choose which one to hear. Switch to Wipe for a closer look.</p></div>
+      <div class="switch" role="group" aria-label="Comparison layout" id="viewButtons">
+        <button aria-pressed="false" data-layout="wipe"><svg><use href="#split"/></svg>Wipe</button>
+        <button aria-pressed="true" data-layout="pair"><svg><use href="#columns"/></svg>Side by side</button>
+      </div>
+    </div>
+    <div class="player" id="player" data-layout="pair" role="region" aria-label="Synchronized video comparison">
+      <div class="screens" id="screens">
+        <video id="dense" muted playsinline preload="none" aria-label="Dense reference"></video>
+        <video id="sol" muted playsinline preload="none" aria-label="Sol-Attn2 output"></video>
+        <div class="badges" aria-hidden="true"><span>Dense</span><span><i></i>Sol-Attn2</span></div>
+        <div class="divider" aria-hidden="true"><span><svg><use href="#drag"/></svg></span></div>
+        <input class="wipeArea" disabled type="range" min="0" max="100" value="50" id="wipe" aria-label="Visible percentage of dense reference">
+        <p id="mediaStatus" class="mediaStatus" role="status" hidden></p>
+      </div>
+      <div class="controls">
+        <button id="playPair" class="bare" aria-label="Play comparison"><svg><use href="#play"/></svg></button>
+        <span class="clock" id="clock">0.00 / 10.13</span>
+        <input type="range" class="seek" min="0" max="242" value="0" aria-label="Video frame" id="seek">
+        <div class="listen" role="group" aria-label="Listen to one video at a time">
+          <button type="button" id="denseSound" aria-pressed="false">Dense</button>
+          <button type="button" id="solSound" aria-pressed="false">Sol-Attn2</button>
+        </div>
+        <button class="bare frame" id="previousFrame" aria-label="Previous frame" title="Previous frame"><svg><use href="#stepBack"/></svg></button>
+        <button class="bare frame" id="nextFrame" aria-label="Next frame" title="Next frame"><svg><use href="#stepFwd"/></svg></button>
+        <button class="bare" id="expandPair" aria-label="Expand video comparison"><svg><use href="#expand"/></svg></button>
+      </div>
+    </div>
+    <div class="caseData" aria-live="polite"><div><h3 id="clipName">Whale and sail</h3><p id="clipSpec"></p><p id="audioNote" hidden></p></div>
+      <div class="caseSpeed" id="clipMetrics"></div>
+    </div>
+    <div class="switch" id="videoTasks" role="group" aria-label="Filter videos by generation task"></div>
+    <div class="picks" id="picks" role="group" aria-label="Select video pair"></div>
+    <section id="refine" class="gallery" aria-labelledby="refineTitle">
+      <div class="sectionHead">
+        <div><div class="subtag">Open-H3-Regenerate-2K</div>
+          <h3 id="refineTitle">From 768p to 2K</h3>
+          <p id="refineIntro">The selected thumbnail plays the 768p input. Both 2K results use its audio.</p>
+        </div>
+        <div class="switch" id="refineZoom" role="group" aria-label="Video magnification"></div>
+      </div>
+      <div id="refinePicks" class="picks refinePicks" role="group" aria-label="Choose a 768p input video"></div>
+      <div class="galleryHead refineMeta"><b id="refineScene" aria-live="polite"></b><div class="caseSpeed" id="refineRate"></div></div>
+      <div class="refineCompare" id="refineCompare">
+        <div id="refineGrid" class="samples duo" aria-label="Dense and Sol-Attn2 2K refinements" role="group"></div>
+        <div class="controls">
+          <button class="bare" id="refinePlay" aria-label="Play refinement"><svg><use href="#play"/></svg></button>
+          <output class="clock" id="refineClock" aria-live="off">0.00 / 5.04</output>
+          <input class="seek" type="range" min="0" max="120" value="0" step="1" id="refineSeek" aria-label="Refinement frame">
+          <button type="button" class="inputSound" id="refineSound" aria-pressed="false">Input audio</button>
+          <button class="bare" id="refineBack" aria-label="Previous refinement frame" title="Previous frame"><svg><use href="#stepBack"/></svg></button>
+          <button class="bare" id="refineNext" aria-label="Next refinement frame" title="Next frame"><svg><use href="#stepFwd"/></svg></button>
+          <button class="bare" id="refineExpand" aria-label="Expand refinement" title="Expand comparison"><svg><use href="#expand"/></svg></button>
+        </div>
+        <p role="status" id="refineStatus" hidden></p>
+      </div>
+      <div class="galleryFoot" id="videoFoot"><span>3 refinement steps · 2560 × 1440 · 24 fps</span></div>
+    </section>
+
+    <section id="images" class="gallery" aria-labelledby="imageTitle">
+      <div class="sectionHead">
+        <div><div class="subtag">MiniMax-H3-Image</div><h3 id="imageTitle">4K image generation and editing</h3></div>
+      </div>
+      <div class="galleryHead imageModes">
+        <div id="imageMode" class="switch" role="group" aria-label="Image task">
+          <button aria-pressed="true" data-kind="image">Text to image</button>
+          <button aria-pressed="false" data-kind="edit">Four-reference editing</button>
+        </div>
+        <div class="switch" id="imageZoom" role="group" aria-label="Image magnification"></div>
+      </div>
+      <div id="imagePicks" class="picks imagePicks" role="group" aria-label="Image pairs"></div>
+      <div class="galleryHead"><b id="imageScene"></b><div id="refs" class="refs"></div><div class="caseSpeed" id="imageRate" aria-live="polite"></div></div>
+      <div id="imageGrid" class="samples duo" aria-label="Dense and Sol-Attn2 images" role="group"></div>
+      <div class="galleryFoot"><span id="imageScore" aria-live="polite"></span><span id="imageSpec"></span></div>
+    </section>
+  </section>
+
+  <section id="method" class="method" aria-labelledby="methodTitle">
+    <div class="inner">
+      <div class="tag"><b>02</b> Method</div>
+      <h2 id="methodTitle">One score, two uses.</h2>
+      <div class="explainer aas">
+        <div class="story">
+          <h3>Approximation as Smoothing</h3>
+          <p>In each chunk, a query computes one score <span class="residualMath">s = q · c</span> per block. The center <i>c</i> is the block’s mean key rounded to 4 bits.</p>
+          <p class="skipCopy"><strong>Skipped blocks.</strong> All 64 tokens share <i>s</i>. We apply their combined weight to the block’s mean value.</p>
+          <p class="fullCopy"><strong>Full blocks.</strong> We store the small difference <span class="residualMath">k − c</span> in 4 bits. Scoring that difference tells us how far each token’s score lies above or below the saved <i>s</i>.</p>
+          <a class="textlink" href="https://arxiv.org/pdf/2612.45446#page=4" target="_blank" rel="noopener">Section 4.1 <svg><use href="#upRight"/></svg></a>
+        </div>
+        <figure class="experiment motionDemo" id="blocks">
+          <div class="demoHeading"><b>One query · two blocks from one chunk</b><a href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/aas-animation.mp4" target="_blank" rel="noopener" class="bigMovie">Video ↗</a></div>
+          <div id="aasPlot" aria-hidden="true"></div>
+          <div class="progressDemo">
+            <button id="aasPlay" aria-label="Pause animation"><svg><use href="#pause"/></svg></button>
+            <input type="range" id="aasTime" min="0" max="1000" value="0" step="1" aria-label="Animation progress">
+            <button id="aasReplay" aria-label="Restart animation" title="Restart"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.3 7M3 5v6h6"/></svg></button>
+          </div>
+          <figcaption id="aasCaption"><span><i>c</i> = 4-bit mean key</span><span><i>s</i> = query · <i>c</i></span></figcaption>
+        </figure>
+      </div>
+      <div class="explainer exp">
+        <div class="story">
+          <h3>Sol-Exp</h3>
+          <p>The eight nonnegative FP4 values grow roughly exponentially with their code. A straight line can predict the code of an exponential weight from a score.</p>
+          <p>Each group of 16 scores shares a scale. The block offset cancels when we subtract the group maximum, so we fold it into the group calculation once.</p>
+          <p>Move the score toward the peak and watch the code change. At the peak, code <strong class="leaf">7</strong> decodes to a weight of <strong class="leaf">6</strong>.</p>
+          <a class="textlink" href="https://arxiv.org/pdf/2612.45446#page=5" target="_blank" rel="noopener">Section 4.2 <svg><use href="#upRight"/></svg></a>
+        </div>
+        <div class="experiment expBox">
+          <div class="labHead"><span>From score to weight</span><span class="mono">E2M1</span></div>
+          <div class="plot"><svg id="curve" viewBox="0 0 504 196" role="img" aria-label="Exact exponential and predicted FP4 weights as the score rises toward the group maximum"></svg></div>
+          <div class="legend"><span class="line">Exact 6 · 2<sup>Δ</sup></span><span class="leaf">Sol-Exp</span></div>
+          <label class="gap" for="gap">Gap to peak <input type="range" id="gap" min="-5" max="0" value="-1" step="0.01"><output id="gapValue" for="gap">−1.00</output></label>
+          <div class="trace" aria-live="polite"><div><small>6.95 + 1.5 Δ</small><strong id="fit"></strong></div><i>→</i><div><small>Code <span id="ordinal"></span></small><strong id="code"></strong></div><i>→</i><div><small>Weight</small><strong id="decoded"></strong></div></div>
+          <div id="book" class="book" aria-label="FP4 decoding table"></div>
+          <p class="labNote">Δ is the base-2 score minus the group maximum. Round the result to a code from 0 to 7 and read the corresponding FP4 value. This example uses a peak on the scale grid, before normalization.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="benchmarks" class="inner section bench" aria-labelledby="benchTitle">
+    <div class="tag"><b>03</b> Benchmarks</div>
+    <div class="sectionHead"><div><h2 id="benchTitle">Where the time goes</h2><p>Compare measurements by workload or across Blackwell GPUs.</p></div><a class="textlink" href="https://arxiv.org/pdf/2612.45446#page=6" target="_blank" rel="noopener">Experiment setup <svg><use href="#upRight"/></svg></a></div>
+    <div class="benchList" id="workloads" role="group" aria-label="Benchmark workload"></div>
+    <p id="benchNote" class="benchNote"></p>
+    <div class="chartGroup" id="chartGroup" aria-live="polite"></div>
+    <details class="all"><summary>Quality and latency across the three video tasks</summary>
+      <div class="tableScroll" tabindex="0" role="region" aria-label="Training-free task results">
+      <table>
+        <thead><tr><th>Task</th><th>Method</th><th>Sparsity</th><th>VBench ↑</th><th>PSNR ↑</th><th>LPIPS ↓</th><th>Latency ↓</th></tr></thead>
+        <tbody id="resultsTable"></tbody>
+      </table></div>
+      <p class="footnote">Table 1. All tasks use 10 s clips at 1344 × 768. PSNR and LPIPS compare against dense FA4. VBench is an average over six dimensions.</p>
+    </details>
+
+  </section>
+  <section id="citation" class="inner section citation" aria-labelledby="citeTitle">
+    <div><div class="tag"><b>04</b> Citation</div><h2 id="citeTitle">BibTeX</h2><p><a href="https://arxiv.org/abs/2612.45446" target="_blank" rel="noopener">arXiv:2612.45446 ↗</a></p>
+      <button class="pill dark" id="copyBib"><svg><use href="#copy"/></svg><span aria-live="polite">Copy BibTeX</span></button></div>
+    <pre id="bib" tabindex="0" role="region" aria-label="BibTeX citation, scroll horizontally">@misc{li2026solattn2unifyingattentionsparsification,
+  title={Sol-Attn2: Unifying Attention Sparsification and Quantization for Efficient Video Generation},
+  author={Haopeng Li and Jingyu Xin and Jincheng Yu and Junsong Chen and Yitong Li and Duomin Wang and Ruihua Zhang and Zhiyu Cheng and Zeke Xie and Song Han and Enze Xie},
+  year={2026},
+  eprint={2612.45446},
+  archivePrefix={arXiv},
+  primaryClass={cs.CV},
+  url={https://arxiv.org/abs/2612.45446},
+}</pre>
+  </section>
+</main>
+<footer>
+  <div class="inner">
+    <div class="ends"><a href="#top" class="brand"><img src="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/sol.svg" alt="" width="29" height="29">Sol-Attn2</a>
+    <a href="#top" class="back">Back to top ↑</a></div>
+    <div class="ends"><span>© 2026 NVIDIA</span><nav aria-label="Related projects">
+      <a href="https://nvlabs.github.io/Sana/Sol-Attn/">Sol-Attn ↗</a>
+      <a href="https://nvlabs.github.io/Sana/Video25/">SANA-Video 2.5 ↗</a>
+      <a href="https://nvlabs.github.io/Sana/Sol-Refiner/">SoL-Refiner ↗</a>
+      <a href="https://nvlabs.github.io/Sana/Open-H3-Regenerate-2K/">Open-H3-Regenerate-2K ↗</a>
+    </nav></div>
+  </div>
+</footer>
+</body>
+</html>

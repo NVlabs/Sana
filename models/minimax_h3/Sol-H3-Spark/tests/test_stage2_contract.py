@@ -47,14 +47,14 @@ TORCH = SimpleNamespace(Tensor=Tensor, bfloat16="bf16",
     isfinite=lambda t: SimpleNamespace(all=lambda: t.finite))
 
 
-def cache_payload():
+def cache_payload(prompt=cache.FIXED_PROMPT):
     contexts = {name: Tensor(shape) for name, shape in cache.CONTEXT_SHAPES.items()}
     for tensor in contexts.values():
         tensor.device = SimpleNamespace(type="cpu")
-    return {"schema_version": 1, "prompt": cache.FIXED_PROMPT, "recipe": dict(cache.RECIPE),
-        "fingerprint": cache.fingerprint(cache.FIXED_PROMPT), "contexts": contexts,
+    return {"schema_version": 1, "prompt": prompt, "recipe": dict(cache.RECIPE),
+        "fingerprint": cache.fingerprint(prompt), "contexts": contexts,
         "tensor_manifest": {name: {"shape": list(t.shape), "dtype": str(t.dtype)} for name, t in contexts.items()},
-        "prompt_stats": {"characters": len(cache.FIXED_PROMPT), "truncated": False}}
+        "prompt_stats": {"characters": len(prompt), "truncated": False}}
 
 
 class Stage2ContractTests(unittest.TestCase):
@@ -144,6 +144,58 @@ class Stage2ContractTests(unittest.TestCase):
         self.assertEqual(calls[1][2], {"pixel_frames": 124, "pixel_height": 768,
             "pixel_width": 1344, "input_normalization": "normalized"})
         self.assertEqual(model.encode_highres_first_frame(None), [])
+
+
+    def test_normalize_stage2_prompt_strips_h3_prefix_and_rejects_empty(self):
+        self.assertEqual(
+            cache.normalize_stage2_prompt("integrated_multimodal_description: [Shot 1] Snow leopard."),
+            "[Shot 1] Snow leopard.",
+        )
+        self.assertEqual(cache.normalize_stage2_prompt("  A cinematic portrait.  "), "A cinematic portrait.")
+        with self.assertRaises(ValueError):
+            cache.normalize_stage2_prompt("integrated_multimodal_description:   ")
+
+    def test_multi_prompt_v2_cache_serves_fixed_and_user_prompts_without_aliasing(self):
+        user_prompt = "[Shot 1] Photoreal wildlife documentary of a snow leopard."
+        fixed_entry = cache_payload()
+        user_entry = cache_payload(user_prompt)
+        user_entry["contexts"]["video"].values = [7, 8]
+        v2 = {
+            "schema_version": 2,
+            "recipe": dict(cache.RECIPE),
+            "entries": {
+                fixed_entry["fingerprint"]: {k: fixed_entry[k] for k in ("prompt", "fingerprint", "contexts", "prompt_stats", "tensor_manifest")},
+                user_entry["fingerprint"]: {k: user_entry[k] for k in ("prompt", "fingerprint", "contexts", "prompt_stats", "tensor_manifest")},
+            },
+        }
+        # v2 cache remains backward-compatible in fixed mode
+        fixed_mode = cache.FixedPromptCache(v2, prompt=cache.FIXED_PROMPT, mode="fixed", torch_module=TORCH)
+        self.assertEqual(fixed_mode.contexts(cache.FIXED_PROMPT, "cuda:0")[0].values, [1, 2])
+        with self.assertRaises(ValueError):
+            fixed_mode.contexts(user_prompt, "cuda:0")
+
+        # user mode resolves normalized per-case user prompt with zero Gemma load
+        user_mode = cache.FixedPromptCache(v2, prompt=cache.FIXED_PROMPT, mode="user", torch_module=TORCH)
+        prefixed = f"integrated_multimodal_description: {user_prompt}"
+        self.assertEqual(user_mode.stats(prefixed)["source"], "offline_user_prompt_cache")
+        first = user_mode.contexts(prefixed, "cpu")
+        first[0].values[0] = 99
+        second = user_mode.contexts(user_prompt, "cpu")
+        self.assertEqual(second[0].values, [7, 8])
+        self.assertEqual(user_mode.receipt()["mode"], "user")
+        self.assertEqual(user_mode.receipt()["entry_count"], 2)
+        self.assertFalse(user_mode.receipt()["stage2_gemma_loaded"])
+        with self.assertRaisesRegex(ValueError, "precomputed prompt cache"):
+            user_mode.contexts("unencoded prompt", "cpu")
+
+    def test_stage2_session_prompt_routing_fixed_vs_user(self):
+        sess = object.__new__(stage2.Session)
+        sess.fixed_prompt = cache.FIXED_PROMPT
+        sess.stage2_prompt_mode = "fixed"
+        row = {"prompt": "integrated_multimodal_description: A female astronaut in a greenhouse."}
+        self.assertEqual(sess._stage2_prompt_for_row(row), cache.FIXED_PROMPT)
+        sess.stage2_prompt_mode = "user"
+        self.assertEqual(sess._stage2_prompt_for_row(row), "A female astronaut in a greenhouse.")
 
 
 if __name__ == "__main__":

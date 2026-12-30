@@ -120,11 +120,12 @@ class Pipeline:
     """
 
     def __init__(self, paths, output_root, *, task="t2va", ref_image_match=None,
-                 ref_stage1_attn=None, worker_factory=Worker):
+                 ref_stage1_attn=None, stage2_prompt_mode=None, worker_factory=Worker):
         self.paths = paths
         self.task = task
         self.config = load_recipe(task, ref_image_match=ref_image_match,
-                                  ref_stage1_attn=ref_stage1_attn)
+                                  ref_stage1_attn=ref_stage1_attn,
+                                  stage2_prompt_mode=stage2_prompt_mode)
         self.root = Path(output_root).resolve()
         self.root.mkdir(parents=True, exist_ok=False)
         self.worker_factory = worker_factory

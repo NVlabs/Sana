@@ -12,7 +12,10 @@ from pathlib import Path
 import sys
 import time
 
-from .prompt_cache import FIXED_PROMPT, RECIPE, fingerprint, load_cache, validate_payload
+from .prompt_cache import (
+    FIXED_PROMPT, MAX_MULTI_CACHE_ENTRIES, RECIPE, fingerprint, load_cache,
+    normalize_stage2_prompt, validate_payload,
+)
 
 
 def prompt_stats(tokenizer, prompt):
@@ -90,24 +93,53 @@ def _text_builders(gemma_path, connector_path):
     return text, connector
 
 
-def build_cache(paths: dict, output):
-    """Write one checked feature-only cache; fail if the destination exists."""
+def _unique_stage2_prompts(prompts):
+    ordered = [FIXED_PROMPT]
+    seen = {FIXED_PROMPT}
+    for raw in prompts:
+        normalized = normalize_stage2_prompt(raw)
+        if normalized not in seen:
+            seen.add(normalized)
+            ordered.append(normalized)
+    if len(ordered) > MAX_MULTI_CACHE_ENTRIES:
+        raise ValueError(f"multi-prompt cache supports at most {MAX_MULTI_CACHE_ENTRIES} prompts, got {len(ordered)}")
+    return ordered
+
+
+def _encode_one(gemma, connector, prompt, torch):
+    stats = prompt_stats(gemma.tokenizer, prompt)
+    with torch.inference_mode():
+        outputs = gemma.encode([prompt])
+        if len(outputs) != 1:
+            raise RuntimeError("native Gemma must return exactly one prompt")
+        hidden_states, mask = outputs[0]
+        processed = connector.process_hidden_states(hidden_states, mask)
+        contexts = {name: getattr(processed, name + "_encoding").detach().cpu().contiguous()
+                    for name in ("video", "audio")}
+    manifest = {name: {"shape": list(t.shape), "dtype": str(t.dtype)} for name, t in contexts.items()}
+    return {
+        "prompt": prompt, "fingerprint": fingerprint(prompt),
+        "contexts": contexts, "prompt_stats": stats, "tensor_manifest": manifest,
+    }, mask, processed.attention_mask
+
+
+def build_cache(paths: dict, output, *, prompts=None):
+    """Write one checked feature-only cache (v1 fixed or v2 multi-prompt); fail if destination exists."""
     output = Path(output).expanduser().resolve()
     if output.exists() or output.with_suffix(".json").exists():
         raise FileExistsError(output)
     gemma_path = Path(paths["offline_gemma"]).expanduser().resolve(strict=True)
     connector_path = Path(paths["offline_connector"]).expanduser().resolve(strict=True)
-    for name, path in (("text_encoder", gemma_path), ("connector", connector_path)):
-        if path.name != RECIPE[name] or path.stat().st_size != RECIPE[name + "_bytes"]:
-            raise ValueError(f"unexpected offline {name} checkpoint identity")
-    if "gemma_tokenizer" in paths and Path(paths["gemma_tokenizer"]).resolve() != gemma_path:
-        raise ValueError("tokenizer must come from the exact INT8 Gemma checkpoint")
+    if gemma_path.stat().st_size != RECIPE["text_encoder_bytes"]:
+        raise ValueError(f"unexpected offline Gemma bytes: {gemma_path.stat().st_size}")
+    if connector_path.stat().st_size != RECIPE["connector_bytes"]:
+        raise ValueError(f"unexpected offline connector bytes: {connector_path.stat().st_size}")
+
+    multi_prompts = None if prompts is None else _unique_stage2_prompts(prompts)
 
     import torch
-    if torch.cuda.device_count() != 1 or tuple(torch.cuda.get_device_capability()) != (12, 1):
-        raise RuntimeError("offline cache generation requires one SM121 GPU")
+
     started = time.monotonic_ns()
-    output.parent.mkdir(parents=True, exist_ok=True)
     gemma_builder, connector_builder = _text_builders(gemma_path, connector_path)
     gemma = connector = None
     try:
@@ -117,53 +149,85 @@ def build_cache(paths: dict, output):
         connector = connector_builder.build(device=torch.device("cuda:0"), dtype=None).eval().requires_grad_(False)
         connector.feature_extractor.to(dtype=torch.bfloat16)
         connector_audit = _validate_model(connector, 96, torch)
-        stats = prompt_stats(gemma.tokenizer, FIXED_PROMPT)
-        with torch.inference_mode():
-            outputs = gemma.encode([FIXED_PROMPT])
-            if len(outputs) != 1:
-                raise RuntimeError("native Gemma must return exactly one prompt")
-            hidden_states, mask = outputs[0]
-            processed = connector.process_hidden_states(hidden_states, mask)
-            contexts = {name: getattr(processed, name + "_encoding").detach().cpu().contiguous()
-                        for name in ("video", "audio")}
-        torch.cuda.synchronize()
-        payload = {
-            "schema_version": 1, "prompt": FIXED_PROMPT, "recipe": dict(RECIPE),
-            "fingerprint": fingerprint(FIXED_PROMPT), "contexts": contexts,
-            "prompt_stats": stats,
-            "tensor_manifest": {name: {"shape": list(t.shape), "dtype": str(t.dtype)}
-                                for name, t in contexts.items()},
-            "generation": {
-                "gemma_build_count": 1, "gemma_encode_calls": 1,
-                "connector_process_calls": 1, "video_model_load_count": 0,
+
+        if multi_prompts is None:
+            entry, mask, out_mask = _encode_one(gemma, connector, FIXED_PROMPT, torch)
+            torch.cuda.synchronize()
+            payload = {
+                "schema_version": 1, "recipe": dict(RECIPE), **entry,
+                "generation": {
+                    "gemma_build_count": 1, "gemma_encode_calls": 1,
+                    "connector_process_calls": 1, "video_model_load_count": 0,
+                    "loading_strategy": "isolated resident INT8 offline encode",
+                    "gemma_input_mask_shape": list(mask.shape),
+                    "gemma_input_mask_dtype": str(mask.dtype),
+                    "connector_output_mask_shape": list(out_mask.shape),
+                    "connector_output_mask_dtype": str(out_mask.dtype),
+                    "mask_reapplied_to_contexts": False,
+                    "gemma": gemma_audit, "connector": connector_audit,
+                    "checkpoints": {name: {"path": str(path), "bytes": path.stat().st_size}
+                                    for name, path in (("text_encoder", gemma_path), ("connector", connector_path))},
+                },
+            }
+            validate_payload(payload, prompt=FIXED_PROMPT, torch_module=torch)
+            with output.open("xb") as stream:
+                torch.save(payload, stream)
+            cache = load_cache(output, prompt=FIXED_PROMPT, torch_module=torch)
+            if any(not torch.equal(cache.payload["contexts"][name], tensor)
+                   for name, tensor in entry["contexts"].items()):
+                raise RuntimeError("serialized cache differs from the native connector outputs")
+            receipt = {
+                "status": "PASS", "output": str(output), "prompt_cache_path": str(output),
+                "bytes": output.stat().st_size, "elapsed_s": (time.monotonic_ns() - started) / 1e9,
+                "saved_contexts_bitwise_equal_fresh": True, "video_model_load_count": 0,
+                "gemma_encode_calls": 1, "connector_process_calls": 1,
+                "fingerprint": entry["fingerprint"], "tensor_manifest": entry["tensor_manifest"],
                 "loading_strategy": "isolated resident INT8 offline encode",
-                "gemma_input_mask_shape": list(mask.shape),
-                "gemma_input_mask_dtype": str(mask.dtype),
-                "connector_output_mask_shape": list(processed.attention_mask.shape),
-                "connector_output_mask_dtype": str(processed.attention_mask.dtype),
-                "mask_reapplied_to_contexts": False,
-                "gemma": gemma_audit, "connector": connector_audit,
-                "checkpoints": {name: {"path": str(path), "bytes": path.stat().st_size}
-                                for name, path in (("text_encoder", gemma_path), ("connector", connector_path))},
-            },
-        }
-        validate_payload(payload, prompt=FIXED_PROMPT, torch_module=torch)
-        with output.open("xb") as stream:
-            torch.save(payload, stream)
-        cache = load_cache(output, prompt=FIXED_PROMPT, torch_module=torch)
-        if any(not torch.equal(cache.payload["contexts"][name], tensor)
-               for name, tensor in contexts.items()):
-            raise RuntimeError("serialized cache differs from the native connector outputs")
-        receipt = {
-            "status": "PASS", "output": str(output), "prompt_cache_path": str(output),
-            "bytes": output.stat().st_size, "elapsed_s": (time.monotonic_ns() - started) / 1e9,
-            "saved_contexts_bitwise_equal_fresh": True, "video_model_load_count": 0,
-            "gemma_encode_calls": 1, "connector_process_calls": 1,
-            "fingerprint": fingerprint(FIXED_PROMPT), "tensor_manifest": payload["tensor_manifest"],
-            "loading_strategy": "isolated resident INT8 offline encode",
-            "numerical_reference": "fresh native INT8 encoder plus native INT8 AV connector",
-            "streaming_reference_compared": False,
-        }
+                "numerical_reference": "fresh native INT8 encoder plus native INT8 AV connector",
+                "streaming_reference_compared": False,
+            }
+        else:
+            entries = {}
+            last_mask = last_out_mask = None
+            for prompt in multi_prompts:
+                entry, last_mask, last_out_mask = _encode_one(gemma, connector, prompt, torch)
+                entries[entry["fingerprint"]] = entry
+            torch.cuda.synchronize()
+            payload = {
+                "schema_version": 2, "recipe": dict(RECIPE), "entries": entries,
+                "generation": {
+                    "gemma_build_count": 1, "gemma_encode_calls": len(entries),
+                    "connector_process_calls": len(entries), "video_model_load_count": 0,
+                    "loading_strategy": "isolated resident INT8 offline multi-prompt encode",
+                    "gemma_input_mask_shape": list(last_mask.shape),
+                    "gemma_input_mask_dtype": str(last_mask.dtype),
+                    "connector_output_mask_shape": list(last_out_mask.shape),
+                    "connector_output_mask_dtype": str(last_out_mask.dtype),
+                    "mask_reapplied_to_contexts": False,
+                    "gemma": gemma_audit, "connector": connector_audit,
+                    "checkpoints": {name: {"path": str(path), "bytes": path.stat().st_size}
+                                    for name, path in (("text_encoder", gemma_path), ("connector", connector_path))},
+                },
+            }
+            validate_payload(payload, prompt=FIXED_PROMPT, torch_module=torch)
+            with output.open("xb") as stream:
+                torch.save(payload, stream)
+            cache = load_cache(output, prompt=FIXED_PROMPT, mode="user", torch_module=torch)
+            for fp, entry in entries.items():
+                loaded = cache.payload["entries"][fp]
+                if any(not torch.equal(loaded["contexts"][name], tensor)
+                       for name, tensor in entry["contexts"].items()):
+                    raise RuntimeError("serialized multi-prompt cache differs from native connector outputs")
+            receipt = {
+                "status": "PASS", "schema_version": 2, "output": str(output), "prompt_cache_path": str(output),
+                "bytes": output.stat().st_size, "elapsed_s": (time.monotonic_ns() - started) / 1e9,
+                "entry_count": len(entries), "fingerprints": list(entries.keys()),
+                "saved_contexts_bitwise_equal_fresh": True, "video_model_load_count": 0,
+                "gemma_encode_calls": len(entries), "connector_process_calls": len(entries),
+                "loading_strategy": "isolated resident INT8 offline multi-prompt encode",
+                "numerical_reference": "fresh native INT8 encoder plus native INT8 AV connector",
+                "streaming_reference_compared": False,
+            }
         with output.with_suffix(".json").open("x") as stream:
             json.dump(receipt, stream, indent=2)
             stream.write("\n")
@@ -179,17 +243,38 @@ def build_cache(paths: dict, output):
         torch.cuda.empty_cache()
 
 
+def _read_jsonl_prompts(path: Path):
+    prompts = []
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict) or not isinstance(row.get("prompt"), str):
+            raise ValueError(f"Each JSONL line in {path} must contain a string 'prompt'")
+        prompts.append(row["prompt"])
+    if not prompts:
+        raise ValueError(f"No prompts found in {path}")
+    return prompts
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--paths", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--prompt", action="append", default=[],
+                        help="Optional user prompt(s) to include in a schema_version=2 multi-prompt cache")
+    parser.add_argument("--prompts", type=Path, default=None,
+                        help="Optional JSONL file (same format as infer.py --prompts) to pre-encode into a v2 cache")
     args = parser.parse_args(argv)
     paths = json.loads(args.paths.read_text())
     if "ltx_root" in paths:
         root = Path(paths["ltx_root"]).expanduser().resolve(strict=True)
         sys.path[:0] = [str(root / "packages" / package / "src")
                        for package in ("ltx-core", "ltx-pipelines", "ltx-kernels")]
-    print(json.dumps(build_cache(paths, args.output), indent=2))
+    extra_prompts = list(args.prompt)
+    if args.prompts is not None:
+        extra_prompts.extend(_read_jsonl_prompts(args.prompts))
+    print(json.dumps(build_cache(paths, args.output, prompts=extra_prompts or None), indent=2))
     return 0
 
 

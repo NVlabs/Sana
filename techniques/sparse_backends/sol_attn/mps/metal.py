@@ -591,7 +591,8 @@ def sol_attn_tiled_mps(
     thresholds = _routing_thresholds(
         q_centroids, k_centroids.float(), scale, float(tau), thresh_type
     ).contiguous()
-    output = torch.empty_like(q)
+    # The kernel writes contiguous BTHD; empty_like would keep q's strides.
+    output = torch.empty(q.shape, device=q.device, dtype=q.dtype)
     query_tiles = (tokens + query_block_size - 1) // query_block_size
     group_size = query_block_size * 4
     kernel = getattr(

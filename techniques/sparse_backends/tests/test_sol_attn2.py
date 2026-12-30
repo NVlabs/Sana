@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import inspect
 from pathlib import Path
 from statistics import fmean
+import subprocess
+import sys
 import pytest
 import torch
 import torch.nn.functional as F
@@ -11,6 +14,7 @@ import torch.nn.functional as F
 import sol_attn2
 from sol_attn2.sm103 import api as sm103_api
 from sol_attn2.sm103 import fixed as sm103_fixed
+from sol_attn2.sm103 import k64bar_perm as sm103_k64bar
 from sol_attn2.sm103 import runtime as sm103_runtime
 from sol_attn2.sm120 import api as sm120_api
 from sol_attn2.sm120 import build as sm120_build
@@ -22,20 +26,25 @@ _HAS_SM103 = _CAP == (10, 3)
 
 
 def test_import_does_not_initialize_cuda():
-    if torch.cuda.is_available():
-        pytest.skip("CUDA-present host")
-    assert not torch.cuda.is_initialized()
-    with pytest.raises(RuntimeError, match="SM103a"):
-        sol_attn2.get_backend()
+    sparse_root = str(Path(sol_attn2.__file__).resolve().parents[1])
+    code = (
+        f"import sys; sys.path.insert(0, {sparse_root!r}); "
+        "import torch, sol_attn2; "
+        "assert not torch.cuda.is_initialized(), 'import sol_attn2 initialized CUDA'"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+    if not torch.cuda.is_available():
+        with pytest.raises(RuntimeError, match="SM103a"):
+            sol_attn2.get_backend()
 
 
 def test_sm103_native_source_integrity():
     sm103_api.source(sm103_api.DEFAULT_ARM, training=False)
     sm103_api.source(sm103_api.DEFAULT_ARM, training=True)
-    anchors = Path(sm103_api.__file__).with_name("anchors.cu")
-    assert sha256(anchors.read_bytes()).hexdigest() == sm103_api.ANCHOR_SHA
-    assert Path(sm103_api.__file__).with_name("core_perm.cu").is_file()
-    assert Path(sm103_api.__file__).with_name("k64bar_perm.cu").is_file()
+    root = Path(sm103_api.__file__).parent
+    assert sha256((root / "anchors.cu").read_bytes()).hexdigest() == sm103_api.ANCHOR_SHA
+    assert sha256((root / "k64bar_perm.cu").read_bytes()).hexdigest() == sm103_api.K64BAR_SHA
+    assert not (root / "core_perm.cu").exists(), "core_perm.cu is unified into core.cu via -DSOL2_PERM"
 
 
 def test_sm120_native_source_integrity():
@@ -115,6 +124,28 @@ def test_argument_validation_rejects_bad_beta_and_prefix():
     with pytest.raises(ValueError, match="RMSNorm weight"):
         sm103_api._check_qknorm_rope(q, q, torch.ones(64), None, 1e-6, 1e-6, None, None, True, torch)
 
+    # _check_perm validates p_pin alignment, prefix <= p_pin when p_pin > 0, and tensor properties.
+    q512 = torch.zeros(1, 512, 4, 128, dtype=torch.bfloat16)
+    p_cpu = torch.zeros(4, 256, dtype=torch.int32)
+    with pytest.raises(ValueError, match="p_pin"):
+        sm103_api._check_perm(p_cpu, 64, q512, q512, torch, prefix=0)
+    with pytest.raises(ValueError, match="prefix <= p_pin"):
+        sm103_api._check_perm(p_cpu, 256, q512, q512, torch, prefix=300)
+    with pytest.raises(ValueError, match="contiguous CUDA int32"):
+        sm103_api._check_perm(p_cpu, 256, q512, q512, torch, prefix=128)
+
+    # K64BarPermState rejects invalid H / N_v < 64 / nb > 2048 up front before compiling CUDA.
+    with pytest.raises(ValueError, match="H"):
+        sm103_k64bar.K64BarPermState(512, 0, 128, device="cpu")
+    with pytest.raises(ValueError, match="at least 64"):
+        sm103_k64bar.K64BarPermState(160, 4, 128, device="cpu")
+    with pytest.raises(ValueError, match="<= 2048"):
+        sm103_k64bar.K64BarPermState(2049 * 64 + 128, 4, 128, device="cpu")
+
+    # Both backends accept load(training=...) explicitly without TypeError fallback.
+    assert "training" in inspect.signature(sm103_api.load).parameters
+    assert "training" in inspect.signature(sm120_api.load).parameters
+
 
 def _structured_qkv(T: int, H: int, *, seed: int = 7):
     """Build block-correlated BF16 Q/K/V at realistic post-QK-norm DiT scale."""
@@ -177,16 +208,39 @@ def test_sm103_fused_perm_and_k64bar_step():
     out = sol_attn2.attention(q, k, v, 1.0, prefix=prefix, perm=perm, p_pin=p_pin)
     assert out.shape == q.shape and torch.isfinite(out).all()
 
+    # Reject out-of-bounds perm entries before launching any GPU kernel.
+    bad_neg = perm.clone()
+    bad_neg[0, 0] = -1
+    with pytest.raises(ValueError, match="perm entries"):
+        sol_attn2.attention(q, k, v, 1.0, prefix=prefix, perm=bad_neg, p_pin=p_pin)
+    bad_hi = perm.clone()
+    bad_hi[0, 0] = T - p_pin
+    with pytest.raises(ValueError, match="perm entries"):
+        sol_attn2.attention(q, k, v, 1.0, prefix=prefix, perm=bad_hi, p_pin=p_pin)
+
+    # Non-multiple-of-64 N_v (like 5s MiniMax-H3) preserves strict bijection in both modes.
+    T_tail = 4111
+    qt, kt, vt = _structured_qkv(T_tail, H, seed=13)
+    st_tail = sol_attn2.K64BarPermState(T_tail, H, p_pin, device=qt.device)
+    for hier in (True, False):
+        st_tail.init_cube444(prefix, grid_hw=(8, 8))
+        pm_t = st_tail.step(kt, q_bthd=qt, alpha_q=0.25, hierarchical=hier, fine_topk=1)
+        expected = torch.arange(T_tail - p_pin, dtype=torch.int32)
+        for h in range(H):
+            assert torch.equal(pm_t[h].sort().values.cpu(), expected)
+    out_t = sol_attn2.attention(qt, kt, vt, 1.0, prefix=prefix, perm=pm_t, p_pin=p_pin)
+    assert out_t.shape == qt.shape and torch.isfinite(out_t).all()
+
 
 @pytest.mark.skipif(not _HAS_SM103, reason="requires SM103a (B300)")
-def test_sm103_e53_moments_and_in_core_exact_prefix():
+def test_sm103_fused_moments_and_in_core_exact_prefix():
     T, H, prefix = 4096, 4, 256
     q, k, v = _structured_qkv(T, H, seed=19)
 
     mod = sm103_api.load(training=False)
     assert hasattr(mod, "decode_mean") and hasattr(mod, "center_keys") and hasattr(mod, "moment_dots")
 
-    # 1) Fused E53 decode_mean + center_keys + moment_dots parity vs legacy anchors.cu + full_stats
+    # 1) Fused decode_mean + center_keys + moment_dots parity vs anchors.cu + full_stats
     b = sm103_api._prepare(mod, q, k, v, prefix)
     anchors, centres, counts = sm103_api._inputs(b)
     qc_ref = anchors.sum(2) / counts
@@ -206,6 +260,15 @@ def test_sm103_e53_moments_and_in_core_exact_prefix():
     pfx_rel = (out_sp[:, :prefix].float() - ref.float()).norm().item() / ref.float().norm().item()
     pfx_cos = F.cosine_similarity(out_sp[:, :prefix].float().flatten(), ref.float().flatten(), dim=0).item()
     assert pfx_rel < 0.12 and pfx_cos > 0.99, f"in-core exact prefix mismatch: rel={pfx_rel:.4f}, cos={pfx_cos:.5f}"
+
+    # 3) prefix=T_k runs 100% exact 4-bit dense attention via the unified kernel
+    out_dense_all = sm103_api.attention(q, k, v, 0.0, prefix=T)
+    ref_full = F.scaled_dot_product_attention(
+        q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
+    ).transpose(1, 2)
+    d_rel = (out_dense_all.float() - ref_full.float()).norm().item() / ref_full.float().norm().item()
+    d_cos = F.cosine_similarity(out_dense_all.float().flatten(), ref_full.float().flatten(), dim=0).item()
+    assert d_rel < 0.12 and d_cos > 0.99, f"dense 4-bit mismatch: rel={d_rel:.4f}, cos={d_cos:.5f}"
 
 
 def _ref_rmsnorm_rope(x: torch.Tensor, w: torch.Tensor | None, eps: float, cos: torch.Tensor | None, sin: torch.Tensor | None):

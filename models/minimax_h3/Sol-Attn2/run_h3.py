@@ -320,20 +320,27 @@ def main():
 
     lp_net = lpips.LPIPS(net="alex").eval().to(device)
 
+    # Always decode "dense" first as the ground-truth reference regardless of --arms order.
+    decode_order = (
+        ["dense"] + [a for a in args.arms if a != "dense"] if "dense" in args.arms else list(args.arms)
+    )
+    ref_arm = decode_order[0] if decode_order else None
     ref_sample, results = None, {}
-    for arm in args.arms:
+    for arm in decode_order:
         vlat, alat = latents[arm]
         frames, wav = decode_latents(
             model_dir, vlat, alat, args, device, num_latent_frames=exp_lf, num_audio_latents=exp_af
         )
         sample = dict(frames=frames, wav=wav, vid_lat=vlat, aud_lat=alat)
         st = stability_stats(sample)
-        cmp = {} if ref_sample is None else compare_videos(sample, ref_sample, lp_net)
-        if arm == "dense" or ref_sample is None:
+        if ref_sample is None:
             ref_sample = sample
+            cmp = {}
+        else:
+            cmp = compare_videos(sample, ref_sample, lp_net)
         encode_mp4(out_dir / f"{args.preset}-{arm}.mp4", frames)
-        results[arm] = dict(meta=arm_meta[arm], metrics=cmp, stability=st)
-        print(f"  [EVAL] {arm:14s} | metrics={cmp} | stability={st}", flush=True)
+        results[arm] = dict(meta=arm_meta[arm], reference_arm=ref_arm, metrics=cmp, stability=st)
+        print(f"  [EVAL] {arm:14s} (ref={ref_arm}) | metrics={cmp} | stability={st}", flush=True)
         if sample is not ref_sample:
             del sample, frames, wav
             gc.collect()

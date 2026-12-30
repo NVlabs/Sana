@@ -13,10 +13,12 @@ if str(ROOT) not in sys.path:
 
 from attention_hook import (  # noqa: E402
     SolAttn2H3Operator,
+    _H3AttentionProcessor,
     _compose_order_perm,
     _extract_rmsnorm,
     _feedback_update_beta,
     _prefix_backfill,
+    _sm120_video_density,
     clip_geometry,
     install_h3_hooks,
     make_refresh_calls,
@@ -161,6 +163,53 @@ class TestMiniMaxH3SolAttn2(unittest.TestCase):
             self.assertTrue(torch.equal(comp[h].sort().values, torch.arange(T, dtype=torch.int32)))
             self.assertTrue(torch.equal(comp[h, :p_pin], order[:p_pin]))
             self.assertTrue(torch.equal(comp[h, p_pin:], order[p_pin + perm[h].long()]))
+
+    def test_h3_processor_fallback_guards(self):
+        orig_calls = []
+
+        def orig(attn, hs, rotary_emb=None, attention_mask=None):
+            orig_calls.append((hs.shape, attention_mask is not None))
+            return hs + 1.0
+
+        def fail_op(*args, **kwargs):
+            raise AssertionError("Sol-Attn2 operator should not be invoked on fallback cases")
+
+        class _DummyAttn:
+            def __init__(self, heads, head_dim):
+                self.heads = heads
+                dim = heads * head_dim
+                self.to_q = torch.nn.Linear(dim, dim, bias=False)
+                self.to_k = torch.nn.Linear(dim, dim, bias=False)
+                self.to_v = torch.nn.Linear(dim, dim, bias=False)
+
+        state = dict(call_index=20, prefix_tokens=0, order=None, order_i32=None, inverse_order=None, reordered=False)
+        proc = _H3AttentionProcessor(orig, fail_op, layer=5, state=state, dense_calls=10, dense_layers=2)
+
+        # 1) attention_mask provided -> fallback
+        a128 = _DummyAttn(heads=2, head_dim=128)
+        hs1 = torch.zeros(1, 8, 256)
+        out = proc(a128, hs1, attention_mask=torch.ones(1, 1, 8, 8))
+        self.assertTrue(torch.equal(out, hs1 + 1.0))
+
+        # 2) batch size != 1 -> fallback
+        hs2 = torch.zeros(2, 8, 256)
+        out = proc(a128, hs2)
+        self.assertTrue(torch.equal(out, hs2 + 1.0))
+
+        # 3) head_dim != 128 -> fallback
+        a64 = _DummyAttn(heads=2, head_dim=64)
+        hs64 = torch.zeros(1, 8, 128)
+        out = proc(a64, hs64)
+        self.assertTrue(torch.equal(out, hs64 + 1.0))
+
+        self.assertEqual(len(orig_calls), 3)
+
+    def test_sm120_video_density_excludes_prefix_and_sink(self):
+        # 1 head, 3 query tiles (skip=1 prefix tile), 6 key blocks (sink=2 prefix blocks).
+        # Prefix tile (q=0): all 6 bits set (0b111111 = 63).
+        # Video tiles (q=1,2): sink bits 0,1 set + 1 video bit set out of 4 -> video density = 1/4 = 0.25.
+        words = torch.tensor([[[0b111111], [0b000111], [0b001011]]], dtype=torch.uint32)
+        self.assertAlmostEqual(_sm120_video_density(words, nb=6, skip=1, sink=2), 0.25, places=6)
 
     def test_cpu_metrics_smoke(self):
         x = torch.rand(6, 3, 32, 32)

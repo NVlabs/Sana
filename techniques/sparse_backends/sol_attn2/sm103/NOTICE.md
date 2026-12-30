@@ -1,3 +1,8 @@
-# Source provenance
+# Third-Party Notices
 
-The CUDA sources (core.cu and anchors.cu) and the small Python runtime in this package come from the Sol-Attention-V2 AAS research code. The selected native source and its training overlay are identified by SHA-256 in the validation results. See the repository's top-level NOTICE.md for source provenance. This package does not redistribute the evaluation model, prompts, videos, or the FP8 runtime. PyTorch, CUDA and Ninja are separate dependencies with their own terms.
+This subpackage provides native 4-bit Sol-Attn2 CUDA kernels for NVIDIA Blackwell SM103a
+(`core.cu`, `anchors.cu`, and `k64bar_perm.cu`) under the Apache License, Version 2.0.
+See `../NOTICE.md` for package-level attribution notices.
+
+PyTorch, CUDA, and Ninja are separate external dependencies subject to their own licenses.
+Model weights, prompts, and evaluation datasets are not redistributed in this package.

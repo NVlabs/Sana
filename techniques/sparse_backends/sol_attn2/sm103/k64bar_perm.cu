@@ -4,19 +4,23 @@
 //      - build_hier_fp8_c_kernel  : fused K (+ q_scale*Q) -> C64_fp8[H, NB, 128] + CG_fp8[H, NG_PAD, 128] + BIAS64 + BIAS_G
 //      - flash_hier_tcgen05_kernel: Stage 1 tcgen05 FP8 over NB/4 K256_bar (4x less MMA & argmax)
 //                                 + Stage 2 fused fine4 / fine8 on live SMEM sA x L2 C64_fp8 (HFMA2, 0 extra HBM reads)
-//   2. Flat full-NB v9 path (M=256 dual-pipeline, 148 persistent CTAs):
+//   2. Flat full-NB path (M=256 dual-pipeline, 148 persistent CTAs):
 //      - build_fp8_k64bar_kernel + flash_k64bar_tcgen05_fp8_kernel
 //   3. Deterministic stable bijection scatter: fused prefix + scatter_perm_k64bar_kernel
-// All kernels verified strict 0 LDL/STL on B300 sm_103a!
+// Verified 0 LDL/STL local-memory spills on SM103a.
 
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <cuda.h>
 #include <cuda_bf16.h>
 #include <cuda_fp8.h>
 #include <cuda_fp16.h>
 #include <stdint.h>
 #include <math.h>
+#include <map>
+#include <mutex>
+#include <utility>
 
 namespace sol2_k64perm {
 
@@ -192,7 +196,7 @@ struct alignas(1024) SmemHierK {
 static_assert(sizeof(SmemHierK) <= 232448u, "SmemHierK exceeds 227 KB");
 
 // =========================================================================
-// PART 1: FLAT FULL-NB v9 PATH
+// PART 1: FLAT FULL-NB PATH
 // =========================================================================
 __global__ void __launch_bounds__(128, 8) build_fp8_k64bar_kernel(
     const __nv_bfloat16* __restrict__ K_bthd, const int32_t* __restrict__ PERM, const float* __restrict__ LAM,
@@ -1009,24 +1013,92 @@ __global__ void __launch_bounds__(N_WARPS * 32) scatter_perm_k64bar_kernel(
 // =========================================================================
 // HOST BINDINGS
 // =========================================================================
+inline void ensure_max_dyn_smem(const void* fn, int dev, int bytes, const char* name) {
+    static std::mutex mu;
+    static std::map<std::pair<const void*, int>, int> configured;
+    std::lock_guard<std::mutex> lk(mu);
+    auto& cur = configured[{fn, dev}];
+    if (cur >= bytes) return;
+    cudaError_t err = cudaFuncSetAttribute(
+        fn, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes);
+    TORCH_CHECK(err == cudaSuccess, "cudaFuncSetAttribute(", name, ") failed on device ", dev, ": ",
+                cudaGetErrorString(err));
+    cur = bytes;
+}
+
+inline void check_tensor(const torch::Tensor& t, torch::ScalarType dtype, torch::Device dev,
+                         const char* name) {
+    TORCH_CHECK(t.is_cuda() && t.device() == dev && t.is_contiguous() && t.scalar_type() == dtype,
+                name, " must be contiguous CUDA tensor of expected dtype on the active device");
+}
+
+inline void check_k_bthd(const torch::Tensor& K_bthd, int64_t p_pin, int& T, int& H, int& N_v) {
+    TORCH_CHECK(K_bthd.is_cuda() && K_bthd.is_contiguous() && K_bthd.scalar_type() == torch::kBFloat16,
+                "K_bthd must be contiguous CUDA bfloat16");
+    TORCH_CHECK(K_bthd.dim() == 4 && K_bthd.size(0) == 1 && K_bthd.size(3) == 128 && K_bthd.size(2) > 0,
+                "K_bthd must have shape [1, T, H, 128]");
+    T = (int)K_bthd.size(1);
+    H = (int)K_bthd.size(2);
+    TORCH_CHECK(p_pin >= 0 && p_pin < T && (p_pin % 128) == 0,
+                "p_pin must be a multiple of 128 in [0, T)");
+    N_v = T - (int)p_pin;
+    TORCH_CHECK(N_v >= 64, "T - p_pin must be at least 64");
+}
+
 void build_fp8_c(torch::Tensor K_bthd, torch::Tensor PERM, torch::Tensor LAM,
                  torch::Tensor C_fp8, torch::Tensor CN2, torch::Tensor BIAS, int64_t p_pin) {
-    const int T = (int)K_bthd.size(1), H = (int)K_bthd.size(2), N_v = T - (int)p_pin;
-    const int NB = (int)CN2.size(1), NB_PAD = (int)C_fp8.size(1);
+    int T = 0, H = 0, N_v = 0;
+    check_k_bthd(K_bthd, p_pin, T, H, N_v);
+    const auto dev = K_bthd.device();
+    c10::cuda::CUDAGuard guard(dev);
+    check_tensor(PERM, torch::kInt32, dev, "PERM");
+    check_tensor(LAM, torch::kFloat32, dev, "LAM");
+    check_tensor(C_fp8, torch::kFloat8_e4m3fn, dev, "C_fp8");
+    check_tensor(CN2, torch::kFloat32, dev, "CN2");
+    check_tensor(BIAS, torch::kFloat32, dev, "BIAS");
+    const int NB = N_v / 64;
+    TORCH_CHECK(NB > 0 && NB <= MAX_NB, "NB must be in [1, 2048]");
+    TORCH_CHECK(PERM.dim() == 2 && PERM.size(0) == H && PERM.size(1) == N_v, "PERM shape mismatch");
+    TORCH_CHECK(LAM.dim() == 2 && LAM.size(0) == H && LAM.size(1) == NB, "LAM shape mismatch");
+    TORCH_CHECK(CN2.dim() == 2 && CN2.size(0) == H && CN2.size(1) == NB, "CN2 shape mismatch");
+    TORCH_CHECK(BIAS.dim() == 2 && BIAS.size(0) == H && BIAS.size(1) == NB, "BIAS shape mismatch");
+    TORCH_CHECK(C_fp8.dim() == 3 && C_fp8.size(0) == H && C_fp8.size(2) == 128, "C_fp8 shape mismatch");
+    const int NB_PAD = (int)C_fp8.size(1);
+    TORCH_CHECK(NB_PAD >= NB && (NB_PAD % 128) == 0, "NB_PAD must be a multiple of 128 >= NB");
     build_fp8_k64bar_kernel<<<dim3(NB_PAD, H), 128, 0, at::cuda::getCurrentCUDAStream()>>>(
-        reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr()),
+        reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr<at::BFloat16>()),
         PERM.data_ptr<int32_t>(), LAM.data_ptr<float>(),
         reinterpret_cast<uint8_t*>(C_fp8.data_ptr()),
         CN2.data_ptr<float>(), BIAS.data_ptr<float>(), N_v, H, (int)p_pin, NB, NB_PAD);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 template <bool USE_INER>
 void launch_flash_argmax(torch::Tensor K_bthd, torch::Tensor PERM, torch::Tensor C_fp8,
                          torch::Tensor BIAS, torch::Tensor INER_BONUS,
                          torch::Tensor ASSIGN, torch::Tensor CNT, int64_t p_pin) {
-    const int T = (int)K_bthd.size(1), H = (int)K_bthd.size(2), N_v = T - (int)p_pin;
-    const int NB = (int)BIAS.size(1), NB_PAD = (int)C_fp8.size(1);
-    TORCH_CHECK(NB <= MAX_NB && (NB_PAD % 128) == 0, "NB_PAD must be multiple of 128 and NB <= 2048");
+    int T = 0, H = 0, N_v = 0;
+    check_k_bthd(K_bthd, p_pin, T, H, N_v);
+    const auto dev = K_bthd.device();
+    c10::cuda::CUDAGuard guard(dev);
+    check_tensor(PERM, torch::kInt32, dev, "PERM");
+    check_tensor(C_fp8, torch::kFloat8_e4m3fn, dev, "C_fp8");
+    check_tensor(BIAS, torch::kFloat32, dev, "BIAS");
+    check_tensor(ASSIGN, torch::kInt16, dev, "ASSIGN");
+    check_tensor(CNT, torch::kInt32, dev, "CNT");
+    const int NB = N_v / 64;
+    TORCH_CHECK(NB > 0 && NB <= MAX_NB, "NB must be in [1, 2048]");
+    TORCH_CHECK(PERM.dim() == 2 && PERM.size(0) == H && PERM.size(1) == N_v, "PERM shape mismatch");
+    TORCH_CHECK(BIAS.dim() == 2 && BIAS.size(0) == H && BIAS.size(1) == NB, "BIAS shape mismatch");
+    TORCH_CHECK(ASSIGN.dim() == 2 && ASSIGN.size(0) == H && ASSIGN.size(1) == N_v, "ASSIGN shape mismatch");
+    TORCH_CHECK(CNT.dim() == 2 && CNT.size(0) == H && CNT.size(1) == NB, "CNT shape mismatch");
+    TORCH_CHECK(C_fp8.dim() == 3 && C_fp8.size(0) == H && C_fp8.size(2) == 128, "C_fp8 shape mismatch");
+    const int NB_PAD = (int)C_fp8.size(1);
+    TORCH_CHECK(NB_PAD >= NB && (NB_PAD % 128) == 0, "NB_PAD must be multiple of 128 >= NB");
+    if constexpr (USE_INER) {
+        check_tensor(INER_BONUS, torch::kFloat32, dev, "INER_BONUS");
+        TORCH_CHECK(INER_BONUS.dim() == 1 && INER_BONUS.size(0) == H, "INER_BONUS must have shape [H]");
+    }
 
     CUtensorMap tmap_C;
     cuuint64_t gdim[2] = { 128ull, (cuuint64_t)H * (cuuint64_t)NB_PAD };
@@ -1041,19 +1113,18 @@ void launch_flash_argmax(torch::Tensor K_bthd, torch::Tensor PERM, torch::Tensor
     TORCH_CHECK(r == CUDA_SUCCESS, "cuTensorMapEncodeTiled failed");
 
     auto st = at::cuda::getCurrentCUDAStream();
-    static bool smem_set = false;
-    if (!smem_set) {
-        cudaFuncSetAttribute(flash_k64bar_tcgen05_fp8_kernel<USE_INER>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sizeof(SmemFlashK));
-        smem_set = true;
-    }
+    ensure_max_dyn_smem(
+        reinterpret_cast<const void*>(flash_k64bar_tcgen05_fp8_kernel<USE_INER>),
+        dev.index(), (int)sizeof(SmemFlashK), "flash_k64bar_tcgen05_fp8_kernel");
     const int n_m256_tiles = (N_v + 255) / 256;
     const int nb_tiles     = NB_PAD / 128;
     const float* ib_p = (USE_INER && INER_BONUS.numel() > 0) ? INER_BONUS.data_ptr<float>() : nullptr;
     flash_k64bar_tcgen05_fp8_kernel<USE_INER><<<148, 576, sizeof(SmemFlashK), st>>>(
-        reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr()),
+        reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr<at::BFloat16>()),
         PERM.data_ptr<int32_t>(), tmap_C, BIAS.data_ptr<float>(), ib_p,
         ASSIGN.data_ptr<int16_t>(), reinterpret_cast<uint32_t*>(CNT.data_ptr<int32_t>()),
         N_v, H, (int)p_pin, NB, NB_PAD, n_m256_tiles, nb_tiles);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 void flash_argmax(torch::Tensor K_bthd, torch::Tensor PERM, torch::Tensor C_fp8,
@@ -1067,25 +1138,52 @@ void build_hier_c(torch::Tensor K_bthd, torch::Tensor Q_bthd, torch::Tensor Q_SC
                   torch::Tensor PERM, torch::Tensor LAM,
                   torch::Tensor C64_fp8, torch::Tensor CN2_64, torch::Tensor BIAS64,
                   torch::Tensor CG_fp8, torch::Tensor BIAS_G, int64_t p_pin, bool use_q) {
-    const int T = (int)K_bthd.size(1), H = (int)K_bthd.size(2), N_v = T - (int)p_pin;
-    const int NB = (int)CN2_64.size(1), NG = (int)BIAS_G.size(1), NG_PAD = (int)CG_fp8.size(1);
+    int T = 0, H = 0, N_v = 0;
+    check_k_bthd(K_bthd, p_pin, T, H, N_v);
+    const auto dev = K_bthd.device();
+    c10::cuda::CUDAGuard guard(dev);
+    check_tensor(PERM, torch::kInt32, dev, "PERM");
+    check_tensor(LAM, torch::kFloat32, dev, "LAM");
+    check_tensor(C64_fp8, torch::kFloat8_e4m3fn, dev, "C64_fp8");
+    check_tensor(CN2_64, torch::kFloat32, dev, "CN2_64");
+    check_tensor(BIAS64, torch::kFloat32, dev, "BIAS64");
+    check_tensor(CG_fp8, torch::kFloat8_e4m3fn, dev, "CG_fp8");
+    check_tensor(BIAS_G, torch::kFloat32, dev, "BIAS_G");
+    const int NB = N_v / 64, NG = (NB + 3) / 4;
+    TORCH_CHECK(NB > 0 && NB <= MAX_NB && NG <= MAX_NG, "NB/NG out of supported range");
+    TORCH_CHECK(PERM.dim() == 2 && PERM.size(0) == H && PERM.size(1) == N_v, "PERM shape mismatch");
+    TORCH_CHECK(LAM.dim() == 2 && LAM.size(0) == H && LAM.size(1) == NB, "LAM shape mismatch");
+    TORCH_CHECK(C64_fp8.dim() == 3 && C64_fp8.size(0) == H && C64_fp8.size(1) == NB && C64_fp8.size(2) == 128, "C64_fp8 shape mismatch");
+    TORCH_CHECK(CN2_64.dim() == 2 && CN2_64.size(0) == H && CN2_64.size(1) == NB, "CN2_64 shape mismatch");
+    TORCH_CHECK(BIAS64.dim() == 2 && BIAS64.size(0) == H && BIAS64.size(1) == NB, "BIAS64 shape mismatch");
+    TORCH_CHECK(BIAS_G.dim() == 2 && BIAS_G.size(0) == H && BIAS_G.size(1) == NG, "BIAS_G shape mismatch");
+    TORCH_CHECK(CG_fp8.dim() == 3 && CG_fp8.size(0) == H && CG_fp8.size(2) == 128, "CG_fp8 shape mismatch");
+    const int NG_PAD = (int)CG_fp8.size(1);
+    TORCH_CHECK(NG_PAD >= NG && (NG_PAD % 128) == 0, "NG_PAD must be multiple of 128 >= NG");
+    if (use_q) {
+        check_tensor(Q_bthd, torch::kBFloat16, dev, "Q_bthd");
+        TORCH_CHECK(Q_bthd.sizes() == K_bthd.sizes(), "Q_bthd must match K_bthd shape");
+        check_tensor(Q_SCALE, torch::kFloat32, dev, "Q_SCALE");
+        TORCH_CHECK(Q_SCALE.dim() == 1 && Q_SCALE.size(0) == H, "Q_SCALE must have shape [H]");
+    }
     auto st = at::cuda::getCurrentCUDAStream();
     if (use_q) {
         build_hier_fp8_c_kernel<true><<<dim3(NG_PAD, H), 128, 0, st>>>(
-            reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr()),
-            reinterpret_cast<const __nv_bfloat16*>(Q_bthd.data_ptr()),
+            reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr<at::BFloat16>()),
+            reinterpret_cast<const __nv_bfloat16*>(Q_bthd.data_ptr<at::BFloat16>()),
             Q_SCALE.data_ptr<float>(), PERM.data_ptr<int32_t>(), LAM.data_ptr<float>(),
             reinterpret_cast<uint8_t*>(C64_fp8.data_ptr()), CN2_64.data_ptr<float>(), BIAS64.data_ptr<float>(),
             reinterpret_cast<uint8_t*>(CG_fp8.data_ptr()), BIAS_G.data_ptr<float>(),
             N_v, H, (int)p_pin, NB, NG, NG_PAD);
     } else {
         build_hier_fp8_c_kernel<false><<<dim3(NG_PAD, H), 128, 0, st>>>(
-            reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr()), nullptr, nullptr,
+            reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr<at::BFloat16>()), nullptr, nullptr,
             PERM.data_ptr<int32_t>(), LAM.data_ptr<float>(),
             reinterpret_cast<uint8_t*>(C64_fp8.data_ptr()), CN2_64.data_ptr<float>(), BIAS64.data_ptr<float>(),
             reinterpret_cast<uint8_t*>(CG_fp8.data_ptr()), BIAS_G.data_ptr<float>(),
             N_v, H, (int)p_pin, NB, NG, NG_PAD);
     }
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 template <bool USE_Q, int FINE_TOPK>
@@ -1093,9 +1191,34 @@ void launch_hier(torch::Tensor K_bthd, torch::Tensor Q_bthd, torch::Tensor Q_SCA
                  torch::Tensor PERM, torch::Tensor C64_fp8, torch::Tensor CG_fp8,
                  torch::Tensor BIAS_G, torch::Tensor BIAS64,
                  torch::Tensor ASSIGN, torch::Tensor CNT, int64_t p_pin) {
-    const int T = (int)K_bthd.size(1), H = (int)K_bthd.size(2), N_v = T - (int)p_pin;
-    const int NB = (int)BIAS64.size(1), NG = (int)BIAS_G.size(1), NG_PAD = (int)CG_fp8.size(1);
-    TORCH_CHECK(NB <= MAX_NB && NG <= MAX_NG && (NG_PAD % 128) == 0, "Invalid NB/NG_PAD");
+    int T = 0, H = 0, N_v = 0;
+    check_k_bthd(K_bthd, p_pin, T, H, N_v);
+    const auto dev = K_bthd.device();
+    c10::cuda::CUDAGuard guard(dev);
+    check_tensor(PERM, torch::kInt32, dev, "PERM");
+    check_tensor(C64_fp8, torch::kFloat8_e4m3fn, dev, "C64_fp8");
+    check_tensor(CG_fp8, torch::kFloat8_e4m3fn, dev, "CG_fp8");
+    check_tensor(BIAS_G, torch::kFloat32, dev, "BIAS_G");
+    check_tensor(BIAS64, torch::kFloat32, dev, "BIAS64");
+    check_tensor(ASSIGN, torch::kInt16, dev, "ASSIGN");
+    check_tensor(CNT, torch::kInt32, dev, "CNT");
+    const int NB = N_v / 64, NG = (NB + 3) / 4;
+    TORCH_CHECK(NB > 0 && NB <= MAX_NB && NG <= MAX_NG, "NB/NG out of supported range");
+    TORCH_CHECK(PERM.dim() == 2 && PERM.size(0) == H && PERM.size(1) == N_v, "PERM shape mismatch");
+    TORCH_CHECK(C64_fp8.dim() == 3 && C64_fp8.size(0) == H && C64_fp8.size(1) == NB && C64_fp8.size(2) == 128, "C64_fp8 shape mismatch");
+    TORCH_CHECK(BIAS_G.dim() == 2 && BIAS_G.size(0) == H && BIAS_G.size(1) == NG, "BIAS_G shape mismatch");
+    TORCH_CHECK(BIAS64.dim() == 2 && BIAS64.size(0) == H && BIAS64.size(1) == NB, "BIAS64 shape mismatch");
+    TORCH_CHECK(ASSIGN.dim() == 2 && ASSIGN.size(0) == H && ASSIGN.size(1) == N_v, "ASSIGN shape mismatch");
+    TORCH_CHECK(CNT.dim() == 2 && CNT.size(0) == H && CNT.size(1) == NB, "CNT shape mismatch");
+    TORCH_CHECK(CG_fp8.dim() == 3 && CG_fp8.size(0) == H && CG_fp8.size(2) == 128, "CG_fp8 shape mismatch");
+    const int NG_PAD = (int)CG_fp8.size(1);
+    TORCH_CHECK(NG_PAD >= NG && (NG_PAD % 128) == 0, "Invalid NB/NG_PAD");
+    if constexpr (USE_Q) {
+        check_tensor(Q_bthd, torch::kBFloat16, dev, "Q_bthd");
+        TORCH_CHECK(Q_bthd.sizes() == K_bthd.sizes(), "Q_bthd must match K_bthd shape");
+        check_tensor(Q_SCALE, torch::kFloat32, dev, "Q_SCALE");
+        TORCH_CHECK(Q_SCALE.dim() == 1 && Q_SCALE.size(0) == H, "Q_SCALE must have shape [H]");
+    }
 
     CUtensorMap tmap_CG;
     cuuint64_t gdim[2] = { 128ull, (cuuint64_t)H * (cuuint64_t)NG_PAD };
@@ -1110,28 +1233,28 @@ void launch_hier(torch::Tensor K_bthd, torch::Tensor Q_bthd, torch::Tensor Q_SCA
     TORCH_CHECK(r == CUDA_SUCCESS, "cuTensorMapEncodeTiled failed");
 
     auto st = at::cuda::getCurrentCUDAStream();
-    static bool smem_set = false;
-    if (!smem_set) {
-        cudaFuncSetAttribute(flash_hier_tcgen05_kernel<USE_Q, FINE_TOPK>, cudaFuncAttributeMaxDynamicSharedMemorySize, (int)sizeof(SmemHierK));
-        smem_set = true;
-    }
+    ensure_max_dyn_smem(
+        reinterpret_cast<const void*>(flash_hier_tcgen05_kernel<USE_Q, FINE_TOPK>),
+        dev.index(), (int)sizeof(SmemHierK), "flash_hier_tcgen05_kernel");
     const int n_m256_tiles = (N_v + 255) / 256;
     const int ng_tiles     = NG_PAD / 128;
     flash_hier_tcgen05_kernel<USE_Q, FINE_TOPK><<<148, 576, sizeof(SmemHierK), st>>>(
-        reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr()),
-        USE_Q ? reinterpret_cast<const __nv_bfloat16*>(Q_bthd.data_ptr()) : nullptr,
+        reinterpret_cast<const __nv_bfloat16*>(K_bthd.data_ptr<at::BFloat16>()),
+        USE_Q ? reinterpret_cast<const __nv_bfloat16*>(Q_bthd.data_ptr<at::BFloat16>()) : nullptr,
         USE_Q ? Q_SCALE.data_ptr<float>() : nullptr,
         PERM.data_ptr<int32_t>(), tmap_CG,
         reinterpret_cast<const uint8_t*>(C64_fp8.data_ptr()),
         BIAS_G.data_ptr<float>(), BIAS64.data_ptr<float>(),
         ASSIGN.data_ptr<int16_t>(), reinterpret_cast<uint32_t*>(CNT.data_ptr<int32_t>()),
         N_v, H, (int)p_pin, NB, NG, NG_PAD, n_m256_tiles, ng_tiles);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 void flash_hier_argmax(torch::Tensor K_bthd, torch::Tensor Q_bthd, torch::Tensor Q_SCALE,
                        torch::Tensor PERM, torch::Tensor C64_fp8, torch::Tensor CG_fp8,
                        torch::Tensor BIAS_G, torch::Tensor BIAS64,
                        torch::Tensor ASSIGN, torch::Tensor CNT, int64_t p_pin, bool use_q, int64_t fine_topk) {
+    TORCH_CHECK(fine_topk == 1 || fine_topk == 2, "fine_topk must be 1 or 2");
     if (use_q && fine_topk == 2)      launch_hier<true, 2>(K_bthd, Q_bthd, Q_SCALE, PERM, C64_fp8, CG_fp8, BIAS_G, BIAS64, ASSIGN, CNT, p_pin);
     else if (use_q && fine_topk == 1) launch_hier<true, 1>(K_bthd, Q_bthd, Q_SCALE, PERM, C64_fp8, CG_fp8, BIAS_G, BIAS64, ASSIGN, CNT, p_pin);
     else if (fine_topk == 2)          launch_hier<false, 2>(K_bthd, Q_bthd, Q_SCALE, PERM, C64_fp8, CG_fp8, BIAS_G, BIAS64, ASSIGN, CNT, p_pin);
@@ -1140,31 +1263,40 @@ void flash_hier_argmax(torch::Tensor K_bthd, torch::Tensor Q_bthd, torch::Tensor
 
 template <int N_WARPS>
 void launch_scatter_perm(const uint16_t* asg, const int32_t* pin, uint32_t* off, int32_t* pout,
-                         int H, int N_v, int nb, cudaStream_t st) {
-    static int cur_max = 0;
+                         int dev, int H, int N_v, int nb, cudaStream_t st) {
     const size_t dyn_smem = (size_t)(N_WARPS + 1) * (size_t)nb * sizeof(uint32_t);
-    if ((int)dyn_smem > cur_max) {
-        cudaError_t err = cudaFuncSetAttribute(
-            scatter_perm_k64bar_kernel<N_WARPS>,
-            cudaFuncAttributeMaxDynamicSharedMemorySize, (int)dyn_smem);
-        TORCH_CHECK(err == cudaSuccess, "cudaFuncSetAttribute(scatter_perm) failed: ", cudaGetErrorString(err));
-        cur_max = (int)dyn_smem;
-    }
+    ensure_max_dyn_smem(
+        reinterpret_cast<const void*>(scatter_perm_k64bar_kernel<N_WARPS>),
+        dev, (int)dyn_smem, "scatter_perm_k64bar_kernel");
     scatter_perm_k64bar_kernel<N_WARPS><<<H, N_WARPS * 32, dyn_smem, st>>>(asg, pin, off, pout, N_v, nb);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
 void scatter_perm(torch::Tensor ASSIGN, torch::Tensor PERM_IN, torch::Tensor CNT,
                   torch::Tensor OFF, torch::Tensor PERM_OUT) {
-    const int H = (int)ASSIGN.size(0), N_v = (int)ASSIGN.size(1), nb = (int)CNT.size(1);
+    TORCH_CHECK(ASSIGN.is_cuda() && ASSIGN.is_contiguous() && ASSIGN.scalar_type() == torch::kInt16 && ASSIGN.dim() == 2,
+                "ASSIGN must be contiguous CUDA int16 [H, N_v]");
+    const auto dev = ASSIGN.device();
+    c10::cuda::CUDAGuard guard(dev);
+    check_tensor(PERM_IN, torch::kInt32, dev, "PERM_IN");
+    check_tensor(CNT, torch::kInt32, dev, "CNT");
+    check_tensor(OFF, torch::kInt32, dev, "OFF");
+    check_tensor(PERM_OUT, torch::kInt32, dev, "PERM_OUT");
+    const int H = (int)ASSIGN.size(0), N_v = (int)ASSIGN.size(1);
+    TORCH_CHECK(CNT.dim() == 2 && CNT.size(0) == H, "CNT shape mismatch");
+    const int nb = (int)CNT.size(1);
     TORCH_CHECK(nb > 0 && nb <= MAX_NB, "nb must be in [1, MAX_NB]");
+    TORCH_CHECK(PERM_IN.dim() == 2 && PERM_IN.size(0) == H && PERM_IN.size(1) == N_v, "PERM_IN shape mismatch");
+    TORCH_CHECK(PERM_OUT.dim() == 2 && PERM_OUT.size(0) == H && PERM_OUT.size(1) == N_v, "PERM_OUT shape mismatch");
+    TORCH_CHECK(OFF.dim() == 2 && OFF.size(0) == H && OFF.size(1) == nb, "OFF shape mismatch");
     if (H == 0) return;
     auto st = at::cuda::getCurrentCUDAStream();
     const uint16_t* asg  = reinterpret_cast<const uint16_t*>(ASSIGN.data_ptr<int16_t>());
     const int32_t*  pin  = PERM_IN.data_ptr<int32_t>();
     uint32_t*       off  = reinterpret_cast<uint32_t*>(OFF.data_ptr<int32_t>());
     int32_t*        pout = PERM_OUT.data_ptr<int32_t>();
-    if (nb <= 1700) launch_scatter_perm<32>(asg, pin, off, pout, H, N_v, nb, st);
-    else            launch_scatter_perm<24>(asg, pin, off, pout, H, N_v, nb, st);
+    if (nb <= 1700) launch_scatter_perm<32>(asg, pin, off, pout, dev.index(), H, N_v, nb, st);
+    else            launch_scatter_perm<24>(asg, pin, off, pout, dev.index(), H, N_v, nb, st);
 }
 
 } // namespace sol2_k64perm

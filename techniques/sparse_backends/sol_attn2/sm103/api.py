@@ -8,7 +8,10 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple
 
 # Default only after both deployment and packed training have been verified.
-DEFAULT_ARM = 'PeakAt14'
+DEFAULT_ARM = 'full4'
+DEPLOY_SHA = '6f436016d18adf64745ba805f8f0ad9c51a10cb701b53f186435132c1ff4e004'
+TRAIN_SHA = 'e95b4bbd694c8c0acea5f560635bc5c1aa73216774653d326a8f7fc3369e1ed7'
+K64BAR_SHA = 'b5779446cdad9e8616d6c29523d9b4e6bfa052910c2448692df7329cd5b5e7f2'
 ANCHOR_SHA = '64e7d2a1f7c526065d424d32b267967c75344920a4f07e643278eba481ea7b69'
 SUPPORTED_ROTARY_DIMS = (0, 32, 64, 96, 128)
 
@@ -28,8 +31,7 @@ def source(arm, training=False):
     code = Path(__file__).with_name("core.cu").read_text()
     if training:
         code = saved.render(code, tagged=True)
-    expected = ("d255c49eee145a023a94a80c6b83ed0b19c5ed88f791f8bbec53f4e05a91752e",
-                "cb94c33935c6c06245e285f9d27df810ffc50d3f60a56c61fd551b319269b97e")
+    expected = (DEPLOY_SHA, TRAIN_SHA)
     if sha256(code.encode()).hexdigest() != expected[int(bool(training))]:
         raise RuntimeError("Full4 native source mismatch. Check the package revision.")
     return code
@@ -40,8 +42,7 @@ def _load(arm, training):
     from .build import compile_cuda
     root = os.environ.get('TORCH_EXTENSIONS_DIR') or Path.home()/'.cache'/'torch_extensions'
     with TemporaryDirectory(prefix='sol2_full4_') as d:
-        # Same basenames and source bytes as the deploy/training parity check.
-        path = Path(d)/('compare_Train.cu' if training else 'compare_Deploy.cu')
+        path = Path(d)/('sol2_sm103_train.cu' if training else 'sol2_sm103_deploy.cu')
         path.write_text(source(arm,training))
         mod, _ = compile_cuda(path,cache_root=root)
     if bool(getattr(mod,'packed_training',False)) != training:
@@ -163,7 +164,8 @@ def _check_qknorm_rope(
 
 
 def qknorm_rope(
-    x, *, weight=None, eps=1e-6, cos=None, sin=None, rotary_dim=None, apply_norm=True, order=None, out=None, module=None
+    x, *, weight=None, eps=1e-6, cos=None, sin=None, rotary_dim=None, apply_norm=True,
+    order=None, out=None, module=None, check_bounds=True,
 ):
     """Apply fused per-head D=128 RMSNorm + Partial/Full RoPE (and optional 1D order gather) on SM103a."""
     import torch
@@ -186,15 +188,22 @@ def qknorm_rope(
         rd = 0
     ord_i32 = None
     if order is not None:
-        if not isinstance(order, torch.Tensor) or order.shape != (x.size(1),) or not order.is_cuda or order.device != x.device:
+        if (not isinstance(order, torch.Tensor) or order.shape != (x.size(1),)
+                or order.dtype not in (torch.int32, torch.int64)
+                or not order.is_cuda or order.device != x.device):
             raise ValueError('order must be a 1D CUDA int32/int64 tensor of length T on the same device as x')
         ord_i32 = order if (order.dtype == torch.int32 and order.is_contiguous()) else order.to(torch.int32).contiguous()
+        if check_bounds and ord_i32.numel() > 0:
+            lo, hi = ord_i32.aminmax()
+            if int(lo.item()) < 0 or int(hi.item()) >= x.size(1):
+                raise ValueError(f'order indices out of bounds for T={x.size(1)}')
     if out is None:
         out = torch.empty_like(x)
-    mod = module if module is not None else load()
-    return run_qknorm_rope(
-        mod, x, out, order=ord_i32, apply_norm=apply_norm, weight=w, eps=eps, cos=cos_2d, sin=sin_2d, rotary_dim=rd
-    )
+    with torch.cuda.device(x.device), torch.autocast('cuda', enabled=False), torch.no_grad():
+        mod = module if module is not None else load()
+        return run_qknorm_rope(
+            mod, x, out, order=ord_i32, apply_norm=apply_norm, weight=w, eps=eps, cos=cos_2d, sin=sin_2d, rotary_dim=rd
+        )
 
 
 def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0, bufs=None, fresh_o=True, qk_fuse=None):
@@ -218,16 +227,25 @@ def _prepare(module, q, k, v, prefix, *, perm=None, p_pin=0, bufs=None, fresh_o=
     return b
 
 
-def _check_perm(perm, p_pin, q, k, torch):
+def _check_perm(perm, p_pin, q, k, torch, *, prefix=0, check_bounds=True):
     h, tq, tk = q.shape[2], q.shape[1], k.shape[1]
     if tq != tk:
         raise ValueError('zero-copy perm requires self-attention (Tq == Tk)')
     if type(p_pin) is not int or p_pin < 0 or p_pin >= tq or (p_pin % 128) != 0:
         raise ValueError('p_pin must be an integer multiple of 128 in [0, T)')
+    if p_pin != 0 and prefix > p_pin:
+        raise ValueError(
+            'expected prefix <= p_pin when p_pin > 0 '
+            '(or pass p_pin=0 with a full [H, T] per-head bijection)'
+        )
     if (not isinstance(perm, torch.Tensor) or perm.shape != (h, tq - p_pin)
             or perm.dtype != torch.int32 or not perm.is_cuda
             or perm.device != q.device or not perm.is_contiguous()):
         raise ValueError('perm must be contiguous CUDA int32 [H, T - p_pin] on the same device as Q')
+    if check_bounds and perm.numel() > 0:
+        lo, hi = perm.aminmax()
+        if int(lo.item()) < 0 or int(hi.item()) >= tq - p_pin:
+            raise ValueError(f'perm entries must lie in [0, {tq - p_pin})')
 
 
 def _run(
@@ -251,7 +269,7 @@ def _run(
     if perm is not None:
         if save:
             raise ValueError('zero-copy perm is currently deploy-only (grad/return_state not supported)')
-        _check_perm(perm, p_pin, q, k, torch)
+        _check_perm(perm, p_pin, q, k, torch, prefix=prefix, check_bounds=True)
     with torch.cuda.device(q.device), torch.autocast('cuda',enabled=False), torch.no_grad():
         if perm is not None:
             from .k64bar_perm import load_perm
@@ -281,7 +299,11 @@ def attention(
     beta is a fixed threshold coefficient. prefix forces selection of the
     intersecting leading K64 blocks (pass prefix=T_k for 0% sparsity dense 4-bit).
     Passing optional `perm` (int32 [H, T - p_pin]) and `p_pin` (multiple of 128)
-    fuses token permutation zero-copy into Prep & Core.
+    fuses token permutation zero-copy into Prep & Core. `perm` must be a
+    per-head bijection over [0, T - p_pin) (duplicate indices cause data races
+    on output scatter); either pin the prefix with `prefix <= p_pin`, or pass
+    `p_pin=0` with a full `[H, T]` per-head bijection placing prefix tokens in
+    logical slots `[0, prefix)`.
     Passing optional `q_norm_weight`/`k_norm_weight` and/or `cos`/`sin`
     (rotary_dim in {32, 64, 96, 128}; full [T, rd] or symmetric half [T, rd//2])
     fuses per-head D=128 RMSNorm + Partial/Full RoPE directly into prep_k64 and

@@ -1,6 +1,7 @@
 """MiniMax-H3 Transformer attention hook integrating SM103a/SM120a 4-bit Sol-Attn2 & K64_bar reordering."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import math
 from statistics import fmean
@@ -9,6 +10,8 @@ import time
 
 import torch
 import torch.nn.functional as F
+
+_LOG = logging.getLogger(__name__)
 
 
 def _import_sol_attn2():
@@ -74,6 +77,17 @@ def _feedback_update_beta(beta: float, ed: float, goal: float, gain: float = 0.8
     """Proportional log-density feedback step for async cross-step beta control."""
     ratio = max(float(ed), 1e-4) / max(float(goal), 1e-4)
     return max(-4.0, min(8.0, float(beta) + float(gain) * math.log(ratio)))
+
+
+def _sm120_video_density(words: torch.Tensor, nb: int, skip: int, sink: int) -> float:
+    """Compute exact video-query x video-key density on SM120a (matching SM103a accounting)."""
+    from sol_attn2.sm120.fixed import unpack
+
+    mask = unpack(words, nb)
+    if mask.size(1) > skip and nb > sink:
+        sub = mask[:, skip:, sink:]
+        return float(sub.sum().item()) / float(sub.numel())
+    return float(mask.sum().item()) / float(mask.numel())
 
 
 def _extract_rmsnorm(norm) -> tuple[torch.Tensor | None, float] | None:
@@ -338,7 +352,9 @@ class SolAttn2H3Operator:
         if self.arm == "cube444":
             if layer not in self.perms:
                 base = self._sol.make_cube444_perm(T, p_pin, prefix, grid_hw=self.grid_hw, device=q.device)
-                self.perms[layer] = base.unsqueeze(0).expand(H, T - p_pin).contiguous()
+                pm = base.unsqueeze(0).expand(H, T - p_pin).contiguous()
+                self.backend.api._check_perm(pm, p_pin, q, k, torch, prefix=prefix, check_bounds=True)
+                self.perms[layer] = pm
             return self.perms[layer], p_pin
 
         if call_index in self.refresh_calls or layer not in self.states:
@@ -361,6 +377,7 @@ class SolAttn2H3Operator:
                     fine_topk=self.fine_topk,
                     inertia=self.inertia,
                 )
+            self.backend.api._check_perm(pm, p_pin, q, k, torch, prefix=prefix, check_bounds=True)
             self.perms[layer] = pm
             if self.profile_reorder:
                 torch.cuda.synchronize()
@@ -373,57 +390,62 @@ class SolAttn2H3Operator:
     def _run_sm103_sparse(
         self, mod, q_in, k_in, v_in, *, p: int, perm, p_pin: int, layer: int, call_index: int, qk_fuse=None
     ):
-        b = self.backend.api._prepare(
-            mod, q_in, k_in, v_in, p, perm=perm, p_pin=p_pin, bufs=self._bufs, fresh_o=True, qk_fuse=qk_fuse
-        )
-        self._bufs = b
-        sink = (p + 63) // 64
-        if self.targets is None:
-            self.backend.runtime.run_core(
-                mod, b, 64 * sink, self.fixed_beta, True, False, perm=perm, p_pin=p_pin
+        beta_init = self._betas.get(layer, self.fixed_beta) if self.calibration == "feedback" else self.fixed_beta
+        self.backend.api._check(q_in, k_in, v_in, beta_init, p, torch)
+        if perm is not None:
+            self.backend.api._check_perm(perm, p_pin, q_in, k_in, torch, prefix=p, check_bounds=False)
+        with torch.cuda.device(q_in.device), torch.autocast("cuda", enabled=False), torch.no_grad():
+            b = self.backend.api._prepare(
+                mod, q_in, k_in, v_in, p, perm=perm, p_pin=p_pin, bufs=self._bufs, fresh_o=True, qk_fuse=qk_fuse
             )
+            self._bufs = b
+            sink = (p + 63) // 64
+            if self.targets is None:
+                self.backend.runtime.run_core(
+                    mod, b, 64 * sink, self.fixed_beta, True, False, perm=perm, p_pin=p_pin
+                )
+                return b["o"]
+
+            goal = self.targets[min(len(self.targets) - 1, max(0, call_index - self.dense_calls))]
+            skip = (p + 127) // 128
+            count = q_in.size(2) * (b["NQ"] - skip)
+            if self.calibration == "feedback":
+                beta = self._betas.get(layer, self.fixed_beta)
+                self.backend.runtime.run_core(mod, b, 64 * sink, beta, True, False, perm=perm, p_pin=p_pin)
+                self._queue_feedback(
+                    b["ec"],
+                    skip=skip,
+                    sink=sink,
+                    count=count,
+                    nb64=b["NB64"],
+                    call_index=call_index,
+                    layer=layer,
+                    beta_used=beta,
+                    goal=goal,
+                )
+                return b["o"]
+
+            def run(z: float):
+                self.backend.runtime.run_core(mod, b, 64 * sink, z, True, False, perm=perm, p_pin=p_pin)
+
+            def frac() -> float:
+                return (b["ec"][:, skip:].sum(dtype=torch.int32).item() - count * sink) / (count * (b["NB64"] - sink))
+
+            lo, hi, best = -8.0, 16.0, (1.0, 0.0, 0.0)
+            for _ in range(18):
+                mid = 0.5 * (lo + hi)
+                run(mid)
+                ed = frac()
+                best = min(best, (abs(ed - goal), mid, ed))
+                if best[0] <= 5e-5:
+                    break
+                if ed > goal:
+                    lo = mid
+                else:
+                    hi = mid
+            run(best[1])
+            self.records[(call_index, layer)] = (frac(), best[1], goal)
             return b["o"]
-
-        goal = self.targets[min(len(self.targets) - 1, max(0, call_index - self.dense_calls))]
-        skip = (p + 127) // 128
-        count = q_in.size(2) * (b["NQ"] - skip)
-        if self.calibration == "feedback":
-            beta = self._betas.get(layer, self.fixed_beta)
-            self.backend.runtime.run_core(mod, b, 64 * sink, beta, True, False, perm=perm, p_pin=p_pin)
-            self._queue_feedback(
-                b["ec"],
-                skip=skip,
-                sink=sink,
-                count=count,
-                nb64=b["NB64"],
-                call_index=call_index,
-                layer=layer,
-                beta_used=beta,
-                goal=goal,
-            )
-            return b["o"]
-
-        def run(z: float):
-            self.backend.runtime.run_core(mod, b, 64 * sink, z, True, False, perm=perm, p_pin=p_pin)
-
-        def frac() -> float:
-            return (b["ec"][:, skip:].sum(dtype=torch.int32).item() - count * sink) / (count * (b["NB64"] - sink))
-
-        lo, hi, best = -8.0, 16.0, (1.0, 0.0, 0.0)
-        for _ in range(18):
-            mid = 0.5 * (lo + hi)
-            run(mid)
-            ed = frac()
-            best = min(best, (abs(ed - goal), mid, ed))
-            if best[0] <= 5e-5:
-                break
-            if ed > goal:
-                lo = mid
-            else:
-                hi = mid
-        run(best[1])
-        self.records[(call_index, layer)] = (frac(), best[1], goal)
-        return b["o"]
 
     def __call__(
         self,
@@ -454,32 +476,34 @@ class SolAttn2H3Operator:
         if self.arm == "dense_4bit":
             if self.cap == (10, 3):
                 tk = k.size(1)
-                if not self.prefix_bf16:
-                    # 4-bit Dense attention is permutation-equivariant: skip order/inverse_order copies entirely.
-                    b = self.backend.api._prepare(
-                        self._mod_plain, q, k, v, tk, bufs=self._bufs, fresh_o=True, qk_fuse=qk_fuse
-                    )
+                self.backend.api._check(q, k, v, 0.0, tk, torch)
+                with torch.cuda.device(q.device), torch.autocast("cuda", enabled=False), torch.no_grad():
+                    if not self.prefix_bf16:
+                        # 4-bit Dense attention is permutation-equivariant: skip order/inverse_order copies entirely.
+                        b = self.backend.api._prepare(
+                            self._mod_plain, q, k, v, tk, bufs=self._bufs, fresh_o=True, qk_fuse=qk_fuse
+                        )
+                        self._bufs = b
+                        self.backend.runtime.run_core(self._mod_plain, b, ((tk + 63) // 64) * 64, 0.0, True, False)
+                        return b["o"]
+                    if qk_fuse is not None:
+                        apply_norm, qw, kw, q_eps, k_eps, cos_2d, sin_2d, rot_dim = qk_fuse
+                        q_ord = self.backend.api.qknorm_rope(
+                            q, weight=qw, eps=q_eps, cos=cos_2d, sin=sin_2d, rotary_dim=rot_dim,
+                            apply_norm=apply_norm, order=order, module=self._mod_plain, check_bounds=False,
+                        )
+                        k_ord = self.backend.api.qknorm_rope(
+                            k, weight=kw, eps=k_eps, cos=cos_2d, sin=sin_2d, rotary_dim=rot_dim,
+                            apply_norm=apply_norm, order=order, module=self._mod_plain, check_bounds=False,
+                        )
+                        v_ord = v.index_select(1, order_i64).contiguous() if order_i64 is not None else v
+                    else:
+                        q_ord, k_ord, v_ord = q, k, v
+                    b = self.backend.api._prepare(self._mod_plain, q_ord, k_ord, v_ord, tk, bufs=self._bufs, fresh_o=True)
                     self._bufs = b
                     self.backend.runtime.run_core(self._mod_plain, b, ((tk + 63) // 64) * 64, 0.0, True, False)
-                    return b["o"]
-                if qk_fuse is not None:
-                    apply_norm, qw, kw, q_eps, k_eps, cos_2d, sin_2d, rot_dim = qk_fuse
-                    q_ord = self.backend.api.qknorm_rope(
-                        q, weight=qw, eps=q_eps, cos=cos_2d, sin=sin_2d, rotary_dim=rot_dim,
-                        apply_norm=apply_norm, order=order, module=self._mod_plain,
-                    )
-                    k_ord = self.backend.api.qknorm_rope(
-                        k, weight=kw, eps=k_eps, cos=cos_2d, sin=sin_2d, rotary_dim=rot_dim,
-                        apply_norm=apply_norm, order=order, module=self._mod_plain,
-                    )
-                    v_ord = v.index_select(1, order_i64).contiguous() if order_i64 is not None else v
-                else:
-                    q_ord, k_ord, v_ord = q, k, v
-                b = self.backend.api._prepare(self._mod_plain, q_ord, k_ord, v_ord, tk, bufs=self._bufs, fresh_o=True)
-                self._bufs = b
-                self.backend.runtime.run_core(self._mod_plain, b, ((tk + 63) // 64) * 64, 0.0, True, False)
-                out = self._maybe_backfill(q_ord, k_ord, v_ord, b["o"], p)
-                return out.index_select(1, inverse_order) if inverse_order is not None else out
+                    out = self._maybe_backfill(q_ord, k_ord, v_ord, b["o"], p)
+                    return out.index_select(1, inverse_order) if inverse_order is not None else out
             out = self._sol.attention(q, k, v, 0.0, prefix=k.size(1))
             return self._maybe_backfill(q, k, v, out, p)
 
@@ -496,13 +520,13 @@ class SolAttn2H3Operator:
                     mod_qr = self._mod_perm if self.uses_perm else self._mod_plain
                     k_ord = self.backend.api.qknorm_rope(
                         k, weight=kw, eps=k_eps, cos=cos_2d, sin=sin_2d, rotary_dim=rot_dim,
-                        apply_norm=apply_norm, order=order, module=mod_qr,
+                        apply_norm=apply_norm, order=order, module=mod_qr, check_bounds=False,
                     )
                     need_q_ord = needs_backfill or (needs_refresh and self.alpha_q != 0.0)
                     q_ord = (
                         self.backend.api.qknorm_rope(
                             q, weight=qw, eps=q_eps, cos=cos_2d, sin=sin_2d, rotary_dim=rot_dim,
-                            apply_norm=apply_norm, order=order, module=mod_qr,
+                            apply_norm=apply_norm, order=order, module=mod_qr, check_bounds=False,
                         )
                         if need_q_ord
                         else None
@@ -511,7 +535,9 @@ class SolAttn2H3Operator:
                         q_ord if q_ord is not None else k_ord, k_ord, prefix=p, layer=layer, call_index=call_index
                     )
                     if order is not None and perm is not None:
-                        self._composed_perms[layer] = _compose_order_perm(order, perm, p_pin, H)
+                        comp = _compose_order_perm(order, perm, p_pin, H)
+                        self.backend.api._check_perm(comp, 0, q, k, torch, prefix=p, check_bounds=True)
+                        self._composed_perms[layer] = comp
                     if not needs_backfill:
                         if order is not None:
                             # Composed perm reads raw Q/K/V/COS/SIN and scatters raw O directly (0 V/O copies).
@@ -540,19 +566,23 @@ class SolAttn2H3Operator:
                     out = _prefix_backfill(q_ord, k_ord, v_ord, out, p)
                     return out.index_select(1, inverse_order) if inverse_order is not None else out
 
-                # Hot path (100% of raster/cube444 calls & ~75% of k64bar calls):
-                # fuse QK-RMSNorm + Partial/Full RoPE + token order/perm directly into Prep & Core!
+                # Hot path (100% of raster/cube444 calls and ~75% of k64bar calls):
+                # fuse QK-RMSNorm + Partial/Full RoPE + token order/perm directly into Prep & Core.
                 if order is not None:
                     mod = self._ensure_perm_mod()
                     if self.arm == "raster":
                         if self._order_perm is None or self._order_id != id(order) or self._order_perm.shape != (H, q.size(1)):
-                            self._order_perm = _compose_order_perm(order, None, 0, H)
+                            comp = _compose_order_perm(order, None, 0, H)
+                            self.backend.api._check_perm(comp, 0, q, k, torch, prefix=p, check_bounds=True)
+                            self._order_perm = comp
                             self._order_id = id(order)
                         comp = self._order_perm
                     elif self.arm == "cube444":
                         if layer not in self._composed_perms:
                             perm, p_pin = self._get_perm(q, k, prefix=p, layer=layer, call_index=call_index)
-                            self._composed_perms[layer] = _compose_order_perm(order, perm, p_pin, H)
+                            comp = _compose_order_perm(order, perm, p_pin, H)
+                            self.backend.api._check_perm(comp, 0, q, k, torch, prefix=p, check_bounds=True)
+                            self._composed_perms[layer] = comp
                         comp = self._composed_perms[layer]
                     else:
                         comp = self._composed_perms[layer]
@@ -581,32 +611,34 @@ class SolAttn2H3Operator:
             return self._maybe_backfill(q, k, v, out, p)
 
         goal = self.targets[min(len(self.targets) - 1, max(0, call_index - self.dense_calls))]
-        from sol_attn2.sm120.fixed import unpack
-
-        prep = self.backend.api.prepare(q, k, v)
+        nb = (k.size(1) + 63) // 64
+        sink = (p + 63) // 64
+        skip = (p + 127) // 128
         if self.calibration == "feedback":
             beta = self._betas.get(layer, self.fixed_beta)
             out, st = self.backend.attention(q, k, v, beta, prefix=p, return_state=True)
-            mask = unpack(st.words, (prep.tk + 63) // 64)
-            ed = float(mask.sum().item()) / float(mask.numel())
+            ed = _sm120_video_density(st.words, nb, skip, sink)
             self.records[(call_index, layer)] = (ed, beta, goal)
             self._betas[layer] = _feedback_update_beta(beta, ed, goal, self.feedback_gain)
             return self._maybe_backfill(q, k, v, out, p)
 
-        lo, hi, best = -8.0, 16.0, (1.0, self.fixed_beta, 0.0)
-        for _ in range(18):
-            mid = 0.5 * (lo + hi)
-            _, st = self.backend.attention(q, k, v, mid, prefix=p, return_state=True)
-            mask = unpack(st.words, (prep.tk + 63) // 64)
-            ed = float(mask.sum().item()) / float(mask.numel())
-            best = min(best, (abs(ed - goal), mid, ed))
-            if best[0] <= 5e-5:
-                break
-            if ed > goal:
-                lo = mid
-            else:
-                hi = mid
-        out = self.backend.attention(q, k, v, best[1], prefix=p)
+        with torch.cuda.device(q.device), torch.autocast("cuda", enabled=False), torch.no_grad():
+            prep = self.backend.api.prepare(q, k, v)
+            y = self.backend.api._output(prep)
+            st = self.backend.api._state(prep)
+            lo, hi, best = -8.0, 16.0, (1.0, self.fixed_beta, 0.0)
+            for _ in range(18):
+                mid = 0.5 * (lo + hi)
+                self.backend.api._launch(prep, mid, p, y, st)
+                ed = _sm120_video_density(st.words, nb, skip, sink)
+                best = min(best, (abs(ed - goal), mid, ed))
+                if best[0] <= 5e-5:
+                    break
+                if ed > goal:
+                    lo = mid
+                else:
+                    hi = mid
+            out = self.backend.api._launch(prep, best[1], p, y)
         self.records[(call_index, layer)] = (best[2], best[1], goal)
         return self._maybe_backfill(q, k, v, out, p)
 
@@ -634,10 +666,19 @@ class _H3AttentionProcessor:
 
     def __call__(self, attn, hidden_states, rotary_emb=None, attention_mask=None):
         ci = self.state["call_index"]
-        if self.op is None or self.layer in self.dense_layers or ci in self.dense_calls:
+        if (
+            self.op is None
+            or self.layer in self.dense_layers
+            or ci in self.dense_calls
+            or attention_mask is not None
+            or hidden_states.ndim != 3
+            or hidden_states.shape[0] != 1
+        ):
             return self.orig(attn, hidden_states, rotary_emb=rotary_emb, attention_mask=attention_mask)
 
         q, k, v = (proj(hidden_states).unflatten(-1, (attn.heads, -1)) for proj in (attn.to_q, attn.to_k, attn.to_v))
+        if q.shape[0] != 1 or q.shape[-1] != 128 or k.shape[-1] != 128 or v.shape[-1] != 128:
+            return self.orig(attn, hidden_states, rotary_emb=rotary_emb, attention_mask=attention_mask)
         order = self.state["order"] if self.state["reordered"] else None
         order_i32 = self.state["order_i32"] if self.state["reordered"] else None
         inv_order = self.state["inverse_order"] if self.state["reordered"] else None
@@ -694,6 +735,8 @@ def install_h3_hooks(pipe, op, *, dense_calls: int = 10, dense_layers: int = 2, 
             pfx[vidx] = False
             pidx = torch.arange(tokens)[pfx]
             order = torch.cat((pidx, vidx))
+            if order.numel() != tokens or int(order.min().item()) < 0 or int(order.max().item()) >= tokens:
+                raise ValueError(f"invalid token reorder indices for tokens={tokens}")
             dev = kwargs["hidden_states"].device
             order_dev = order.to(dev)
             state.update(
@@ -703,9 +746,9 @@ def install_h3_hooks(pipe, op, *, dense_calls: int = 10, dense_layers: int = 2, 
                 inverse_order=order.argsort().to(dev),
                 reordered=not torch.equal(order, torch.arange(tokens)),
             )
-            print(f"  [H3] {label}: tokens={tokens} prefix={len(pidx)} video={len(vidx)}", flush=True)
+            _LOG.info("[H3] %s: tokens=%d prefix=%d video=%d", label, tokens, len(pidx), len(vidx))
         elif ci in (dense_calls, dense_calls + 6, 32, 48):
-            print(f"  [H3] {label}: call={ci} elapsed={time.perf_counter() - t0:.1f}s", flush=True)
+            _LOG.info("[H3] %s: call=%d elapsed=%.1fs", label, ci, time.perf_counter() - t0)
 
     if op is not None:
         for i, blk in enumerate(blocks):

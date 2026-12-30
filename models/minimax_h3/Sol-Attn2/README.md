@@ -61,6 +61,34 @@ call; pass `--calibration bisect` for exact per-layer bisection, `--density -1 -
 $\beta$, or `--prefix-bf16` to force BF16 prefix SDPA backfill). Pass `--model-dir /path/to/MiniMax-H3` to use
 a local checkpoint.
 
+### Reproducing Reported B300 Speedups
+
+Single-GPU NVIDIA B300 (`SM103a`, `1344x768`, 50 denoising steps, 10 dense warmup calls, 2 dense layers,
+80% sparsity `front` schedule with hierarchical `K64_bar` every 4 calls):
+
+```bash
+# 10s clip (243 frames, ~73.6K–76.5K tokens depending on prompt length)
+python3 models/minimax_h3/Sol-Attn2/run_h3.py \
+    --arms dense k64bar_hier \
+    --num-frames 243 --height 768 --width 1344 --steps 50 \
+    --dense-calls 10 --dense-layers 2 --density 0.20 --schedule front \
+    --calibration feedback --refresh-mode ev4 --alpha-q 0.25 --fine-topk 1 \
+    --out-dir outputs/h3_10s_b300
+
+# 14.4s clip (345 frames, ~104K tokens)
+python3 models/minimax_h3/Sol-Attn2/run_h3.py \
+    --arms dense k64bar_hier \
+    --num-frames 345 --height 768 --width 1344 --steps 50 \
+    --dense-calls 10 --dense-layers 2 --density 0.20 --schedule front \
+    --calibration feedback --refresh-mode ev4 --alpha-q 0.25 --fine-topk 1 \
+    --out-dir outputs/h3_14s_b300
+```
+
+Note: the root README News figures (`8.30× / 11.59×` attention speedup vs FlashAttention/cuDNN BF16 at 76.5K
+tokens and `1.88× / 2.09×` end-to-end 50-step speedup on 10 s / 14.4 s clips) were measured with this
+50-step MiniMax-H3 configuration on a single NVIDIA B300 (`SM103a`); standalone PyTorch SDPA microbenchmarks
+are reproduced via `techniques/sparse_backends/sol_attn2/benchmarks/bench_kernel.py`.
+
 ### Programmatic Hook Integration
 
 ```python

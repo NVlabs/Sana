@@ -67,8 +67,19 @@ out = sol_attn2.attention(q, k, v, beta=1.35, prefix=prefix, perm=perm, p_pin=p_
 ## Kernel Benchmark & Zero-Spill Audit
 
 ```bash
+# 32K smoke benchmark + cuobjdump zero-spill (LDL/STL=0) audit
 python3 techniques/sparse_backends/sol_attn2/benchmarks/bench_kernel.py \
     --tokens 32768 --heads 56 --prefix 479 --target-density 0.20 --audit-sass
+
+# 76.5K-token MiniMax-H3 10s geometry on B300 (80% and 90% sparsity vs dense BF16 SDPA)
+python3 techniques/sparse_backends/sol_attn2/benchmarks/bench_kernel.py \
+    --tokens 76544 --heads 56 --prefix 1024 --target-density 0.20
+python3 techniques/sparse_backends/sol_attn2/benchmarks/bench_kernel.py \
+    --tokens 76544 --heads 56 --prefix 1024 --target-density 0.10
+
+# Fixed-beta benchmark (disable density calibration with --target-density -1)
+python3 techniques/sparse_backends/sol_attn2/benchmarks/bench_kernel.py \
+    --tokens 32768 --heads 56 --prefix 479 --target-density -1 --beta 1.35
 ```
 
 ## Model Integrations

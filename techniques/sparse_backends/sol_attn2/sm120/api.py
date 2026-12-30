@@ -69,9 +69,15 @@ def _configure_dense(device):
     return lib
 
 
-def load():
-    """Compile the CUDA libraries and configure the current device before capture."""
+def load(*, training=False):
+    """Compile the CUDA libraries and configure the current device before capture.
+
+    SM120a uses the same compiled ``core`` library for deployment and frozen-mask
+    training (``return_state=True`` / autograd), so ``training`` is accepted for API
+    parity with SM103a.
+    """
     import torch
+    _ = bool(training)
     if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (12, 0):
         raise RuntimeError("SM120a CUDA device required")
     library("prep")

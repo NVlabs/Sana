@@ -31,12 +31,7 @@ def get_backend(device=None):
 def load(*, device=None, training: bool = False):
     """Compile or retrieve native CUDA kernels for the active Blackwell GPU."""
     backend = get_backend(device)
-    if training:
-        try:
-            return backend.load(training=True)
-        except TypeError:
-            return backend.load()
-    return backend.load()
+    return backend.load(training=training)
 
 
 def attention(

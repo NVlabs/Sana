@@ -59,11 +59,11 @@ def audit_zero_spill(binary_path: str, tag: str) -> int:
 
 def load_inputs(args, device):
     if args.input:
-        data = torch.load(args.input, map_location="cpu", weights_only=False)
+        data = torch.load(args.input, map_location="cpu", weights_only=True)
         q, k, v = data["q"], data["k"], data["v"]
         if q.ndim == 3:
             q, k, v = [x.transpose(0, 1).unsqueeze(0) for x in (q, k, v)]
-        if args.heads:
+        if args.heads is not None:
             h = q.size(2)
             rep = (args.heads + h - 1) // h
             q, k, v = [x.repeat(1, 1, rep, 1)[:, :, :args.heads] for x in (q, k, v)]
@@ -71,7 +71,8 @@ def load_inputs(args, device):
             q, k, v = [x.repeat(1, args.repeat, 1, 1) for x in (q, k, v)]
         return [x.to(device=device, dtype=torch.bfloat16).contiguous() for x in (q, k, v)]
     torch.manual_seed(args.seed)
-    shape = (1, args.tokens, args.heads, 128)
+    heads = args.heads if args.heads is not None else 56
+    shape = (1, args.tokens, heads, 128)
     return [torch.randn(shape, device=device, dtype=torch.bfloat16) for _ in range(3)]
 
 
@@ -141,8 +142,9 @@ def run_benchmark(args):
             audit_zero_spill(mod_perm.__file__, "SM103_CORE_PERM")
             audit_zero_spill(mod_k64.__file__, "SM103_K64_PERM")
 
-        if args.target_density is not None:
-            beta, ed, b = calibrate_beta_sm103(mod, q, k, v, prefix, args.target_density)
+        target_density = None if (args.target_density is None or args.target_density < 0) else args.target_density
+        if target_density is not None:
+            beta, ed, b = calibrate_beta_sm103(mod, q, k, v, prefix, target_density)
         else:
             beta = args.beta
             b = sm103.api._prepare(mod, q, k, v, prefix)
@@ -209,23 +211,37 @@ def run_benchmark(args):
 
         p = sm120.api.prepare(q, k, v)
         y = sm120.api._output(p)
+        st = sm120.api._state(p)
+        nb = (p.tk + 63) // 64
+        sink, skip = (prefix + 63) // 64, (prefix + 127) // 128
+
+        def _sm120_ed(words):
+            mask = unpack(words, nb)
+            if mask.size(1) > skip and nb > sink:
+                sub = mask[:, skip:, sink:]
+                return float(sub.sum().item()) / float(sub.numel())
+            return float(mask.sum().item()) / float(mask.numel())
+
         beta = args.beta
         ed = None
-        if args.target_density is not None:
+        target_density = None if (args.target_density is None or args.target_density < 0) else args.target_density
+        if target_density is not None:
             lo, hi, best = -8.0, 16.0, (1.0, beta, 0.0)
             for _ in range(18):
                 mid = 0.5 * (lo + hi)
-                _, state = sm120.attention(q, k, v, mid, prefix=prefix, return_state=True)
-                mask = unpack(state.words, (p.tk + 63) // 64)
-                cur = float(mask.sum().item()) / float(mask.numel())
-                best = min(best, (abs(cur - args.target_density), mid, cur))
+                sm120.api._launch(p, mid, prefix, y, st)
+                cur = _sm120_ed(st.words)
+                best = min(best, (abs(cur - target_density), mid, cur))
                 if best[0] <= 5e-5:
                     break
-                if cur > args.target_density:
+                if cur > target_density:
                     lo = mid
                 else:
                     hi = mid
             beta, ed = best[1], best[2]
+        else:
+            sm120.api._launch(p, beta, prefix, y, st)
+            ed = _sm120_ed(st.words)
 
         core_ms = cuda_median_ms(
             lambda: sm120.api._launch(p, beta, prefix, y), warmup=args.warmup, iters=args.iters
@@ -258,11 +274,16 @@ def run_benchmark(args):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--tokens", type=int, default=32768)
-    p.add_argument("--heads", type=int, default=56)
+    p.add_argument("--heads", type=int, default=None, help="Attention heads (default: 56 for synthetic; preserves --input heads if omitted)")
     p.add_argument("--prefix", type=int, default=479)
     p.add_argument("--p-pin", type=int, default=None)
     p.add_argument("--beta", type=float, default=1.35)
-    p.add_argument("--target-density", type=float, default=0.20, help="Target Exact density (0.20 = 80% sparsity)")
+    p.add_argument(
+        "--target-density",
+        type=float,
+        default=0.20,
+        help="Target video Exact density (0.20 = 80%% sparsity; pass negative value to use --beta directly)",
+    )
     p.add_argument("--input", type=str, default=None, help="Optional .pt capture dict with keys q, k, v")
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--warmup", type=int, default=10)

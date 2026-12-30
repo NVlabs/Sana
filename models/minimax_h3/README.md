@@ -104,6 +104,14 @@ Qwen encoding and MP4 writing are included; model loading is excluded. The RTX 5
 measured on a host with a 90 GB RAM limit. Media (film, gallery) live in
 [Sana-assets](https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/tree/main/Sol-Engine/Sol-H3-ComfyUI).
 
+## Sol-Attn2
+
+The standalone [`Sol-Attn2`](Sol-Attn2/) integration hooks the native 4-bit Blackwell
+[`sol_attn2`](../../techniques/sparse_backends/sol_attn2/) kernels (`SM103a` B300 and
+`SM120a` RTX PRO 6000 / RTX 5090) into MiniMax-H3's Diffusers transformer, supporting
+0%-sparsity 4-bit dense attention, 4-bit sparse attention, and SM103a zero-copy
+`FusedPerm` + `tcgen05` FP8 online `K64_bar` reordering across 5/10/14.4-second clips.
+
 ## Usage
 
 Run the launcher from the repository root and select the full-opt config for your GPU from the

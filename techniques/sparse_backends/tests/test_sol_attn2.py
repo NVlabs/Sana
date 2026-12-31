@@ -39,8 +39,10 @@ def test_import_does_not_initialize_cuda():
 
 
 def test_sm103_native_source_integrity():
-    sm103_api.source(sm103_api.DEFAULT_ARM, training=False)
+    deploy = sm103_api.source(sm103_api.DEFAULT_ARM, training=False)
     sm103_api.source(sm103_api.DEFAULT_ARM, training=True)
+    assert "min(0x4740009e, max(0x47400010" in deploy
+    assert "1.700000f / 512.f" in deploy
     root = Path(sm103_api.__file__).parent
     assert sha256((root / "anchors.cu").read_bytes()).hexdigest() == sm103_api.ANCHOR_SHA
     assert sha256((root / "k64bar_perm.cu").read_bytes()).hexdigest() == sm103_api.K64BAR_SHA

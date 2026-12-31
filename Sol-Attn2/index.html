@@ -17,11 +17,11 @@
   <meta name="description" content="Compare Dense and Sol-Attn2 videos, 2K refinement and 4K images, explore Approximation as Smoothing and Sol-Exp, and compare attention and denoising speedups on NVIDIA Blackwell GPUs.">
   <link rel="icon" href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/sol.svg" type="image/svg+xml">
   <link rel="preload" as="image" href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/whale.jpg" fetchpriority="high">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=14">
   <script defer src="clips.js"></script>
   <script defer src="app.js"></script>
   <script defer src="gallery.js"></script>
-  <script defer src="smoothing.js"></script>
+  <script defer src="smoothing.js?v=14"></script>
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -196,21 +196,29 @@
       <div class="explainer aas">
         <div class="story">
           <h3>Approximation as Smoothing</h3>
-          <p>In each chunk, a query computes one score <span class="residualMath">s = q · c</span> per block. The center <i>c</i> is the block’s mean key rounded to 4 bits.</p>
-          <p class="skipCopy"><strong>Skipped blocks.</strong> All 64 tokens share <i>s</i>. We apply their combined weight to the block’s mean value.</p>
-          <p class="fullCopy"><strong>Full blocks.</strong> We store the small difference <span class="residualMath">k − c</span> in 4 bits. Scoring that difference tells us how far each token’s score lies above or below the saved <i>s</i>.</p>
+          <p>Each query <i>q</i> scores a block’s 4-bit mean key <i>c</i> once, giving <span class="residualMath">s = q · c</span>. We select the block if its average score across queries exceeds the threshold.</p>
+          <p class="skipCopy"><strong>Skipped blocks.</strong> All 64 keys share <i>s</i>. We apply their combined attention weight to the block’s mean value.</p>
+          <p class="fullCopy"><strong>Selected blocks.</strong> Subtracting <i>c</i> from each key makes the residuals <span class="residualMath">k − c</span> easier to quantize to 4 bits. We reuse <i>s</i> by adding each key’s residual score to it.</p>
           <a class="textlink" href="https://arxiv.org/pdf/2612.45446#page=4" target="_blank" rel="noopener">Section 4.1 <svg><use href="#upRight"/></svg></a>
         </div>
-        <figure class="experiment motionDemo" id="blocks">
-          <div class="demoHeading"><b>One query · two blocks from one chunk</b><a href="https://huggingface.co/datasets/Efficient-Large-Model/Sana-assets/resolve/main/Sol-Attn2/assets/aas-animation.mp4" target="_blank" rel="noopener" class="bigMovie">Video ↗</a></div>
-          <div id="aasPlot" aria-hidden="true"></div>
-          <div class="progressDemo">
-            <button id="aasPlay" aria-label="Pause animation"><svg><use href="#pause"/></svg></button>
-            <input type="range" id="aasTime" min="0" max="1000" value="0" step="1" aria-label="Animation progress">
-            <button id="aasReplay" aria-label="Restart animation" title="Restart"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.3 7M3 5v6h6"/></svg></button>
-          </div>
-          <figcaption id="aasCaption"><span><i>c</i> = 4-bit mean key</span><span><i>s</i> = query · <i>c</i></span></figcaption>
-        </figure>
+        <div class="demoSlot">
+          <figure class="motionDemo" id="blocks" aria-label="Approximation as Smoothing" aria-describedby="aasCaption">
+            <div id="aasSteps" role="group" aria-label="Jump to a step and pause">
+              <button>Mean</button><button>Route</button><button>Center</button><button>Share</button><button>Add</button>
+            </div>
+
+            <div id="aasCaption">Find each block’s mean key.</div>
+            <canvas id="aasPlot" aria-hidden="true"></canvas>
+            <div class="progressDemo">
+              <button id="aasPlay" aria-label="Play animation"><svg><use href="#play"/></svg></button>
+              <input type="range" id="aasTime" min="0" max="18" value="0" step="0.01" aria-label="Animation progress">
+              <span class="demoClock" aria-hidden="true"><span id="aasClock">0:00</span> / 0:18</span>
+              <button id="aasReplay" aria-label="Restart animation" title="Restart"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.3 7M3 5v6h6"/></svg></button>
+              <button id="aasExpand" aria-label="Expand animation" title="Expand"><svg><use href="#expand"/></svg></button>
+            </div>
+          </figure>
+          <dialog id="aasZoom" aria-label="Approximation as Smoothing"></dialog>
+        </div>
       </div>
       <div class="explainer exp">
         <div class="story">

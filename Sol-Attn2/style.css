@@ -487,35 +487,51 @@ footer{background:#f7faf5;color:var(--ink);border-top:1px solid var(--border);pa
   .overview .abstract p{line-height:1.58}
 }
 
-/* Chunk demonstration */
+/* Approximation as Smoothing */
 .aas{grid-template-columns:.76fr 1.24fr;gap:clamp(32px,4.3vw,65px)}
 .story p strong,.story p b{color:var(--ink);font-weight:550}
 .story .skipCopy strong{color:#477400}
 .story .fullCopy strong{color:#006b66}
-.motionDemo{margin:0;padding:clamp(18px,2vw,30px)}
-.demoHeading,.progressDemo{display:flex;align-items:center;gap:12px}
-.demoHeading{flex-wrap:wrap;justify-content:space-between;margin-bottom:23px;line-height:1.4}
-.demoHeading b{letter-spacing:-.017em;font-weight:550}
-.demoHeading a{font-size:14px}
-#aasPlot{width:100%;aspect-ratio:720/394;overflow:hidden}
-#aasPlot svg{width:100%;height:auto;stroke:none;user-select:none;display:block}
-.progressDemo{gap:14px;margin-top:15px}
-.progressDemo button{width:35px;height:35px;border-radius:50%;display:grid;place-items:center}
-.progressDemo button:hover{background:#ebf4dd}
-.progressDemo button:first-child{background:#305900;color:white}
-.progressDemo button svg{width:18px;height:18px}
-.progressDemo input{height:5px;min-width:0;flex:1;cursor:pointer;accent-color:#659f00}
-.motionDemo figcaption{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:4px 30px;font-size:15px;line-height:1.45;margin-top:9px;color:#47594f}
-.motionDemo figcaption i{color:#487a00;font-weight:600}
-@media(max-width:940px){.aas{grid-template-columns:1fr}}
-@media(max-width:700px){
- .motionDemo{padding:17px 13px}
- .motionDemo figcaption{font-size:13px;gap:4px 14px}
- .demoHeading{font-size:15px;margin-bottom:16px;gap:7px}
- .demoHeading a{font-size:13px}
- .progressDemo{margin-top:7px}
- #aasPlot{width:calc(100% + 12px);margin-left:-6px}
+.demoSlot{min-width:0;scroll-margin-top:20px}
+.motionDemo{--lime:#b2f245;--gutter:4.6%;margin:0;overflow:hidden;border-radius:18px;container-type:inline-size;background:radial-gradient(ellipse at 13% 83%,#16302a75,transparent 63%),radial-gradient(ellipse at 84% 15%,#1833384a,transparent 58%),#080c0f;color:#fafbf9;box-shadow:0 12px 35px #13211511;scroll-margin-top:24px}
+#aasSteps{display:flex;margin:0 var(--gutter);counter-reset:step;border-bottom:1px solid #ffffff26}
+#aasSteps button{flex:1 1 0;position:relative;height:clamp(46px,8.2cqw,66px);font-size:clamp(14px,2.25cqw,18px);font-weight:500;color:#bec8c6;letter-spacing:-.02em}
+#aasSteps button::before{counter-increment:step;content:counter(step,decimal-leading-zero);font:500 .82em var(--mono);margin-right:.54em;opacity:.72}
+#aasSteps button:hover,.progressDemo button:hover{color:white;background:#ffffff0e}
+#aasSteps button[aria-pressed=true]{color:var(--lime)}
+#aasSteps button[aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:currentColor}
+#aasSteps button:focus-visible{outline-offset:-4px}
+#aasCaption{margin:4% var(--gutter) 0;font-weight:550;letter-spacing:-.035em;font-size:clamp(15px,4.18cqw,42px);line-height:1.15}
+#aasPlot{display:block;width:100%;aspect-ratio:1920/895;user-select:none}
+.progressDemo{display:flex;align-items:center;margin:0 var(--gutter) 3.4%;gap:clamp(6px,1.65cqw,21px)}
+.progressDemo button{display:grid;place-items:center;width:clamp(34px,5.7cqw,48px);aspect-ratio:1;flex:none;border-radius:50%;color:#e2e9e7}
+.progressDemo button svg{width:clamp(17px,3cqw,24px);height:auto}
+#aasPlay{background:var(--lime);color:#101911}
+#aasPlay:hover{background:#ceff7a}
+#aasTime{margin:0;min-width:0;flex:1;height:32px;cursor:pointer;appearance:none;-webkit-appearance:none;background:linear-gradient(to right,var(--lime) var(--played,0%),#ffffff36 var(--played,0%)) center/100% 4px no-repeat;accent-color:var(--lime);touch-action:pan-y}
+#aasTime::-webkit-slider-thumb{appearance:none;background:var(--lime);width:13px;height:13px;border-radius:50%}
+#aasTime::-moz-range-thumb{background:var(--lime);width:13px;height:13px;border-radius:50%;border:0}
+.demoClock{font:clamp(11px,1.95cqw,16px) var(--mono);letter-spacing:-.04em;color:#a9b8b4;white-space:nowrap}
+#aasClock{color:#fff}
+#aasZoom{background:transparent;padding:0;border:none;width:min(1160px,96vw,132dvh);max-width:none;max-height:96dvh;overflow:auto;border-radius:18px}
+#aasZoom::backdrop{background:#050a0ee8}
+body:has(#aasZoom[open]){overflow:hidden}
+@container(max-width:490px){
+ #aasSteps button::before{display:none}
+ #aasSteps button{font-size:clamp(12px,3.6cqw,15px)}
+ #aasPlot{aspect-ratio:1920/1000}
+ .progressDemo{gap:1.8cqw;margin-bottom:4.5%}
+ .demoClock{font-size:clamp(10px,3cqw,13px)}
 }
+@media(max-width:940px){
+ .aas{grid-template-columns:minmax(0,1fr);gap:0}
+ .aas .story{display:contents}
+ .aas .story h3{grid-row:1;margin-bottom:22px}
+ .aas .demoSlot{grid-row:2;margin-bottom:24px}
+ .aas .story p{max-width:720px}
+ .aas .textlink{justify-self:start}
+}
+@media(max-width:560px){.motionDemo{border-radius:13px}}
 
 /* Live draft inside the selected scene thumbnail */
 .refinePicks{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
@@ -547,8 +563,6 @@ footer{background:#f7faf5;color:var(--ink);border-top:1px solid var(--border);pa
  .refineCompare .samples figcaption svg{width:12px;height:12px}
 }
 
-.bigMovie{color:var(--forest);font-weight:550;white-space:nowrap}
-.bigMovie:hover{text-decoration:underline}
 .residualMath{white-space:nowrap;color:#055b54;font-variant-numeric:tabular-nums}
 
 /* The four hero videos share the centered title and authors. */

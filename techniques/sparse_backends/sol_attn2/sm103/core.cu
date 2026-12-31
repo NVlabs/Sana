@@ -506,11 +506,12 @@ __device__ __forceinline__ float2 t16_muladd(float2 a, float x, float2 b) {
 }
 
 __device__ __forceinline__ float grid_index(float t, float y, float& sf) {
-    const uint32_t code = uint32_t(max(0x47400010, __float_as_int(y)));
+    (void)t;
+    const uint32_t code = uint32_t(min(0x4740009e, max(0x47400010, __float_as_int(y))));
     const uint32_t raw = (code + 928u) << 20;
-    sf = __uint_as_float(raw | (__float_as_uint(t) & 0x80000000u));
+    sf = __uint_as_float(raw);
     float offset;
-    asm("add.rn.sat.f32 %0, %1, %2;" : "=f"(offset) : "f"(y), "f"(-49152.f));
+    asm("add.rn.sat.f32 %0, %1, %2;" : "=f"(offset) : "f"(__uint_as_float(code)), "f"(-49152.f));
     return offset;
 }
 
@@ -1505,7 +1506,7 @@ __device__ __forceinline__ void wg_run_exact_v3(
 
         float units[8];
         uint32_t pw[16];
-        const uint64_t code_scale = (uint64_t)__float_as_uint(sl2 * (1.500f / 512.f)) * 0x100000001ull;
+        const uint64_t code_scale = (uint64_t)__float_as_uint(sl2 * (1.700000f / 512.f)) * 0x100000001ull;
         const float2 pre0 = t16_muladd(make_float2(peak16[0],peak16[1]),sl2,make_float2(apx_L,apx_L));
         const float2 pre1 = t16_muladd(make_float2(peak16[2],peak16[3]),sl2,make_float2(apx_L,apx_L));
         const float2 pre2 = t16_muladd(make_float2(peak16[4],peak16[5]),sl2,make_float2(apx_R,apx_R));
@@ -1527,7 +1528,7 @@ __device__ __forceinline__ void wg_run_exact_v3(
             basis += shift;
         }
         const float row_n = fmaf(basis, -0.03125f, 52.320300f / 256.f);
-        const float row_c = fmaf(basis, -1.500f / 512.f, 16.76005625f / 512.f);
+        const float row_c = fmaf(basis, -1.700000f / 512.f, 18.06806375f / 512.f);
         auto ready = [](uint32_t a, uint32_t p) {
             unsigned yes;
             asm volatile("{ .reg .pred ok; "
@@ -1541,8 +1542,8 @@ __device__ __forceinline__ void wg_run_exact_v3(
             const float2 m = pre0;
             const float2 t = t16_muladd(m,0.03125f,make_float2(row_n,row_n));
             const float2 cd = grid_pair(t, units[0], units[1]);
-            const float2 offsets = t16_muladd(cd,-0.09375f,make_float2(row_c,row_c));
-            const float2 b = t16_muladd(delta,1.5f/512.f,offsets);
+            const float2 offsets = t16_muladd(cd,-0.10625000f,make_float2(row_c,row_c));
+            const float2 b = t16_muladd(delta,1.700000f/512.f,offsets);
             const uint64_t even = t16_broadcast(b.x);
             const uint64_t odd = t16_broadcast(b.y);
             pw[0] = e4b_word8_u8(sL[0], sL[1], sL[2], sL[3], sL[4], sL[5], sL[6], sL[7], code_scale, even);
@@ -1556,8 +1557,8 @@ __device__ __forceinline__ void wg_run_exact_v3(
             const float2 m = pre1;
             const float2 t = t16_muladd(m,0.03125f,make_float2(row_n,row_n));
             const float2 cd = grid_pair(t, units[2], units[3]);
-            const float2 offsets = t16_muladd(cd,-0.09375f,make_float2(row_c,row_c));
-            const float2 b = t16_muladd(delta,1.5f/512.f,offsets);
+            const float2 offsets = t16_muladd(cd,-0.10625000f,make_float2(row_c,row_c));
+            const float2 b = t16_muladd(delta,1.700000f/512.f,offsets);
             const uint64_t even = t16_broadcast(b.x);
             const uint64_t odd = t16_broadcast(b.y);
             pw[4] = e4b_word8_u8(sL[32], sL[33], sL[34], sL[35], sL[36], sL[37], sL[38], sL[39], code_scale, even);
@@ -1570,8 +1571,8 @@ __device__ __forceinline__ void wg_run_exact_v3(
             const float2 m = pre2;
             const float2 t = t16_muladd(m,0.03125f,make_float2(row_n,row_n));
             const float2 cd = grid_pair(t, units[4], units[5]);
-            const float2 offsets = t16_muladd(cd,-0.09375f,make_float2(row_c,row_c));
-            const float2 b = t16_muladd(delta,1.5f/512.f,offsets);
+            const float2 offsets = t16_muladd(cd,-0.10625000f,make_float2(row_c,row_c));
+            const float2 b = t16_muladd(delta,1.700000f/512.f,offsets);
             const uint64_t even = t16_broadcast(b.x);
             const uint64_t odd = t16_broadcast(b.y);
             pw[8] = e4b_word8_u8(sR[0], sR[1], sR[2], sR[3], sR[4], sR[5], sR[6], sR[7], code_scale, even);
@@ -1584,8 +1585,8 @@ __device__ __forceinline__ void wg_run_exact_v3(
             const float2 m = pre3;
             const float2 t = t16_muladd(m,0.03125f,make_float2(row_n,row_n));
             const float2 cd = grid_pair(t, units[6], units[7]);
-            const float2 offsets = t16_muladd(cd,-0.09375f,make_float2(row_c,row_c));
-            const float2 b = t16_muladd(delta,1.5f/512.f,offsets);
+            const float2 offsets = t16_muladd(cd,-0.10625000f,make_float2(row_c,row_c));
+            const float2 b = t16_muladd(delta,1.700000f/512.f,offsets);
             const uint64_t even = t16_broadcast(b.x);
             const uint64_t odd = t16_broadcast(b.y);
             pw[12] = e4b_word8_u8(sR[32], sR[33], sR[34], sR[35], sR[36], sR[37], sR[38], sR[39], code_scale, even);
@@ -2365,7 +2366,7 @@ for (int cg = 0; cg <= NB_A256; ++cg) {
         sm.sPairMax[pb][st][row] = rm;
         mbar_arrive((uint32_t)__cvta_generic_to_shared(&sm.mb_br));
         mbar_wait((uint32_t)__cvta_generic_to_shared(&sm.mb_br), br_ph); br_ph ^= 1u;
-        basis = fmaxf(sm.sPairMax[pb][0][row], sm.sPairMax[pb][1][row]) + 6.0f;
+        basis = fmaxf(sm.sPairMax[pb][0][row], sm.sPairMax[pb][1][row]);
         const float rme = basis - 6.0f;
         nk_apx = fmaf(rme, -8.0f, 52.320300f);
         cb_apx = fmaf(rme, -1.500f / 512.0f, 16.76005625f / 512.0f);

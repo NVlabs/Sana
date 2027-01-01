@@ -1,4 +1,4 @@
-"""Zero-tree online K64_bar self-refinement & zero-copy perm-fused Full4 helpers (SM103a)."""
+"""Zero-tree online K64_bar self-refinement & zero-copy perm-fused Full4 helpers (SM100a/SM103a)."""
 from __future__ import annotations
 
 from functools import lru_cache
@@ -15,30 +15,40 @@ if TYPE_CHECKING:
 MAX_NB = 2048
 
 
-@lru_cache(maxsize=1)
-def load_perm():
-    """Compile or retrieve the zero-copy perm-fused Full4 Prep+Core module."""
+@lru_cache(maxsize=2)
+def _load_perm(cap: tuple[int, int]):
     from .api import DEFAULT_ARM, source
     from .build import compile_cuda
     root = os.environ.get("TORCH_EXTENSIONS_DIR") or Path.home() / ".cache" / "torch_extensions"
     with TemporaryDirectory(prefix="sol2_full4_perm_") as d:
-        path = Path(d) / "sol2_sm103_perm.cu"
+        path = Path(d) / f"sol2_sm{cap[0]}{cap[1]}_perm.cu"
         path.write_text(source(DEFAULT_ARM, training=False))
         return compile_cuda(
-            path, cache_root=root, ldflags=["-lcuda"], extra_flags=("-DSOL2_PERM",)
+            path, cache_root=root, ldflags=["-lcuda"], extra_flags=("-DSOL2_PERM",), cap=cap
         )[0]
 
 
-@lru_cache(maxsize=1)
-def load_k64bar():
-    """Compile or retrieve the native sm_103a tcgen05 FP8 K64_bar self-refinement module."""
+def load_perm():
+    """Compile or retrieve the zero-copy perm-fused Full4 Prep+Core module."""
+    import torch
+    return _load_perm(torch.cuda.get_device_capability())
+
+
+@lru_cache(maxsize=2)
+def _load_k64bar(cap: tuple[int, int]):
     from .api import K64BAR_SHA
     from .build import compile_cuda
     root = os.environ.get("TORCH_EXTENSIONS_DIR") or Path.home() / ".cache" / "torch_extensions"
     path = Path(__file__).with_name("k64bar_perm.cu")
     if sha256(path.read_bytes()).hexdigest() != K64BAR_SHA:
         raise RuntimeError("K64_bar native source mismatch. Check the package revision.")
-    return compile_cuda(path, cache_root=root, ldflags=["-lcuda"])[0]
+    return compile_cuda(path, cache_root=root, ldflags=["-lcuda"], cap=cap)[0]
+
+
+def load_k64bar():
+    """Compile or retrieve the native SM100a/SM103a tcgen05 FP8 K64_bar self-refinement module."""
+    import torch
+    return _load_k64bar(torch.cuda.get_device_capability())
 
 
 def make_cube444_perm(T: int, p_pin: int, prefix: int, *, grid_hw=(24, 42), device="cuda") -> torch.Tensor:

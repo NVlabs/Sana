@@ -1,4 +1,4 @@
-"""MiniMax-H3 Transformer attention hook integrating SM103a/SM120a 4-bit Sol-Attn2 & K64_bar reordering."""
+"""MiniMax-H3 Transformer attention hook integrating SM100a/SM103a/SM120a 4-bit Sol-Attn2 & K64_bar reordering."""
 from __future__ import annotations
 
 import logging
@@ -203,14 +203,15 @@ class SolAttn2H3Operator:
 
         self.cap = torch.cuda.get_device_capability()
         self.backend = self._sol.get_backend()
-        # SM103a core runs prefix query tiles (2 * qm < sink_blks64) 100% Exact 4-bit in-core,
+        is_sm10x = self.cap in ((10, 0), (10, 3))
+        # SM100a/SM103a core runs prefix query tiles (2 * qm < sink_blks64) 100% Exact 4-bit in-core,
         # eliminating the redundant BF16 prefix SDPA backfill by default.
-        self.prefix_bf16 = (self.cap != (10, 3)) if prefix_bf16 is None else bool(prefix_bf16)
-        self.fuse_qknorm_rope = (self.cap == (10, 3)) if fuse_qknorm_rope is None else bool(fuse_qknorm_rope)
+        self.prefix_bf16 = (not is_sm10x) if prefix_bf16 is None else bool(prefix_bf16)
+        self.fuse_qknorm_rope = is_sm10x if fuse_qknorm_rope is None else bool(fuse_qknorm_rope)
         self.uses_perm = arm in ("cube444", "k64bar_flat", "k64bar_hier")
-        if self.uses_perm and self.cap != (10, 3):
+        if self.uses_perm and not is_sm10x:
             raise RuntimeError(
-                f"Arm '{arm}' uses SM103a zero-copy perm/tcgen05 kernels; active GPU is SM{self.cap[0]}{self.cap[1]}."
+                f"Arm '{arm}' uses SM100a/SM103a zero-copy perm/tcgen05 kernels; active GPU is SM{self.cap[0]}{self.cap[1]}."
             )
 
         self._mod_perm = self.backend.load_perm() if self.uses_perm else None
@@ -246,8 +247,8 @@ class SolAttn2H3Operator:
         self._composed_perms.clear()
 
     def can_fuse_qknorm_rope(self, q, k, q_norm, k_norm, rotary_emb) -> bool:
-        """Return True iff QK-RMSNorm + Partial/Full RoPE can fuse directly into SM103a Prep."""
-        if not (self.cap == (10, 3) and self.fuse_qknorm_rope):
+        """Return True iff QK-RMSNorm + Partial/Full RoPE can fuse directly into SM100a/SM103a Prep."""
+        if not (self.cap in ((10, 0), (10, 3)) and self.fuse_qknorm_rope):
             return False
         if q.ndim != 4 or k.ndim != 4 or q.shape[0] != 1 or q.shape[1] != k.shape[1] or q.shape[3] != 128:
             return False
@@ -475,7 +476,7 @@ class SolAttn2H3Operator:
         )
 
         if self.arm == "dense_4bit":
-            if self.cap == (10, 3):
+            if self.cap in ((10, 0), (10, 3)):
                 tk = k.size(1)
                 self.backend.api._check(q, k, v, 0.0, tk, torch)
                 with torch.cuda.device(q.device), torch.autocast("cuda", enabled=False), torch.no_grad():
@@ -508,7 +509,7 @@ class SolAttn2H3Operator:
             out = self._sol.attention(q, k, v, 0.0, prefix=k.size(1))
             return self._maybe_backfill(q, k, v, out, p)
 
-        if self.cap == (10, 3):
+        if self.cap in ((10, 0), (10, 3)):
             H = q.size(2)
             needs_refresh = self.arm in ("k64bar_flat", "k64bar_hier") and (
                 call_index in self.refresh_calls or layer not in self.states

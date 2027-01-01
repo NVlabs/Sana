@@ -221,10 +221,10 @@ class TestMiniMaxH3SolAttn2(unittest.TestCase):
         qk_fuse = (True, None, None, 1e-6, 1e-6, None, None, 0)
         seen_perms = []
 
-        def _make_op(arm: str):
+        def _make_op(arm: str, cap=(10, 3)):
             op = SolAttn2H3Operator.__new__(SolAttn2H3Operator)
             op.arm = arm
-            op.cap = (10, 3)
+            op.cap = cap
             op.dense_calls = 0
             op.prefix_bf16 = False
             op.uses_perm = arm != "raster"
@@ -261,13 +261,14 @@ class TestMiniMaxH3SolAttn2(unittest.TestCase):
         self.assertTrue(torch.equal(seen_perms[-1][0], order_b))
 
         # 2) k64bar_hier non-refresh step when _composed_perms[layer] is missing or order changed must not KeyError.
-        op_k64 = _make_op("k64bar_hier")
-        op_k64(q, k, v, prefix_tokens=p, layer=0, call_index=1, q_norm=object(), order=order_a)
-        self.assertIn(0, op_k64._composed_perms)
-        self.assertIs(op_k64._composed_perms[0][0], order_a)
-        op_k64(q, k, v, prefix_tokens=p, layer=0, call_index=2, q_norm=object(), order=order_b)
-        self.assertIs(op_k64._composed_perms[0][0], order_b)
-        self.assertTrue(torch.equal(seen_perms[-1][0], order_b))
+        for cap in ((10, 3), (10, 0)):
+            op_k64 = _make_op("k64bar_hier", cap=cap)
+            op_k64(q, k, v, prefix_tokens=p, layer=0, call_index=1, q_norm=object(), order=order_a)
+            self.assertIn(0, op_k64._composed_perms)
+            self.assertIs(op_k64._composed_perms[0][0], order_a)
+            op_k64(q, k, v, prefix_tokens=p, layer=0, call_index=2, q_norm=object(), order=order_b)
+            self.assertIs(op_k64._composed_perms[0][0], order_b)
+            self.assertTrue(torch.equal(seen_perms[-1][0], order_b))
 
     def test_cpu_metrics_smoke(self):
         x = torch.rand(6, 3, 32, 32)

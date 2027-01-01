@@ -1,7 +1,7 @@
 """MiniMax-H3 end-to-end video generation & comparison runner for Sol-Attn2.
 
-Compares Dense BF16 SDPA against 4-bit Sol-Attn2 (SM103a B300 & SM120a RTX PRO 6000 / 5090),
-including 0%-sparsity 4-bit dense attention and SM103a online K64_bar / hierarchical K256->K64
+Compares Dense BF16 SDPA against 4-bit Sol-Attn2 (SM100a B200, SM103a B300 & SM120a RTX PRO 6000 / 5090),
+including 0%-sparsity 4-bit dense attention and SM100a/SM103a online K64_bar / hierarchical K256->K64
 reordering, with FP32 VAE decoding, LPIPS / PSNR / SSIM / temporal consistency, and MP4 export.
 
 Examples:
@@ -177,12 +177,12 @@ def main():
     p.add_argument(
         "--prefix-bf16",
         action="store_true",
-        help="Force BF16 SDPA prefix backfill on SM103a (default: exact 4-bit prefix in-core)",
+        help="Force BF16 SDPA prefix backfill on SM100a/SM103a (default: exact 4-bit prefix in-core)",
     )
     p.add_argument(
         "--no-fuse-qknorm-rope",
         action="store_true",
-        help="Disable SM103a fused QK-RMSNorm + Partial/Full RoPE inside Prep kernels",
+        help="Disable SM100a/SM103a fused QK-RMSNorm + Partial/Full RoPE inside Prep kernels",
     )
     p.add_argument("--schedule", choices=["front", "u10", "flat"], default="front")
     p.add_argument("--refresh-mode", choices=["ev4", "online", "first", "every"], default="ev4")

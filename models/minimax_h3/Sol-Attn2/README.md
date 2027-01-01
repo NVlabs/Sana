@@ -7,7 +7,7 @@ Blackwell **Sol-Attn2** kernels in
 It provides:
 - `attention_hook.py`: Drop-in Diffusers attention processor (`SolAttn2H3Operator` + `install_h3_hooks`)
   that separates text/audio prefix tokens from video tokens, runs 4-bit Sol-Attn2 with in-core exact
-  prefix attention on SM103a (or BF16 prefix backfill on SM120a / when `--prefix-bf16` is set),
+  prefix attention on SM100a/SM103a (or BF16 prefix backfill on SM120a / when `--prefix-bf16` is set),
   and supports zero-sync async feedback (`--calibration feedback`), exact bisection (`bisect`), or
   fixed-$\beta$ deployment.
 - `run_h3.py`: Reproducible end-to-end T2VA runner (5 s / 10 s / 14.4 s at `1344x768`) with FP32 VAE
@@ -17,12 +17,12 @@ It provides:
 
 | Arm | Description | GPU Support |
 |---|---|---|
-| `dense` | BF16 PyTorch SDPA reference | SM103a, SM120a |
-| `dense_4bit` | 0%-sparsity 4-bit Sol-Attn2 (`prefix=T_k`, 0-spill `dense_core` on SM120a) | SM103a, SM120a |
-| `raster` | 4-bit Sol-Attn2 without token reordering | SM103a, SM120a |
-| `cube444` | Static 3D `4x4x4` spatio-temporal cube ordering + zero-copy `FusedPerm` | SM103a |
-| `k64bar_flat` | Online flat `tcgen05` FP8 `K64_bar` self-refinement + `FusedPerm` | SM103a |
-| `k64bar_hier` | Online hierarchical `K256 -> K64` (`K + 0.25 Q`) + `FusedPerm` (recommended) | SM103a |
+| `dense` | BF16 PyTorch SDPA reference | SM100a, SM103a, SM120a |
+| `dense_4bit` | 0%-sparsity 4-bit Sol-Attn2 (`prefix=T_k`, 0-spill `dense_core` on SM120a) | SM100a, SM103a, SM120a |
+| `raster` | 4-bit Sol-Attn2 without token reordering | SM100a, SM103a, SM120a |
+| `cube444` | Static 3D `4x4x4` spatio-temporal cube ordering + zero-copy `FusedPerm` | SM100a, SM103a |
+| `k64bar_flat` | Online flat `tcgen05` FP8 `K64_bar` self-refinement + `FusedPerm` | SM100a, SM103a |
+| `k64bar_hier` | Online hierarchical `K256 -> K64` (`K + 0.25 Q`) + `FusedPerm` (recommended) | SM100a, SM103a |
 
 ## Setup
 
@@ -54,7 +54,7 @@ python3 models/minimax_h3/Sol-Attn2/run_h3.py \
 ```
 
 Supported frame counts satisfy `(num_frames - 5) % 17 == 0` (`124` ≈ 5 s, `243` ≈ 10 s, `345` ≈ 14.4 s).
-By default on SM103a, prefix query tiles run 100% exact inside the 4-bit core, QK-RMSNorm + partial/full RoPE
+By default on SM100a/SM103a, prefix query tiles run 100% exact inside the 4-bit core, QK-RMSNorm + partial/full RoPE
 and prefix/video `order` + `perm` composition are fused directly into `prep`/`core` (pass `--no-fuse-qknorm-rope`
 to disable), and density control uses zero-sync async feedback (`--calibration feedback`, flushed once per DiT
 call; pass `--calibration bisect` for exact per-layer bisection, `--density -1 --fixed-beta 1.35` for fixed

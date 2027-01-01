@@ -2,7 +2,8 @@
 
 Importing ``sol_attn2`` never initializes CUDA. Backend selection dispatches lazily by
 CUDA compute capability:
-  - SM103a ``(10, 3)`` (NVIDIA B300)                     -> ``sol_attn2.sm103``
+  - SM100a ``(10, 0)`` (NVIDIA B200 / GB200)             -> ``sol_attn2.sm103`` (compiled for ``sm_100a``)
+  - SM103a ``(10, 3)`` (NVIDIA B300 / GB300)             -> ``sol_attn2.sm103`` (compiled for ``sm_103a``)
   - SM120a ``(12, 0)`` (NVIDIA RTX PRO 6000 / RTX 5090)  -> ``sol_attn2.sm120``
 """
 from __future__ import annotations
@@ -14,17 +15,17 @@ def get_backend(device=None):
 
     if not torch.cuda.is_available():
         raise RuntimeError(
-            "Sol-Attn2 requires a CUDA GPU with SM103a (B300) or SM120a (RTX PRO 6000 / RTX 5090)."
+            "Sol-Attn2 requires a CUDA GPU with SM100a (B200), SM103a (B300), or SM120a (RTX PRO 6000 / RTX 5090)."
         )
     cap = torch.cuda.get_device_capability(device)
-    if cap == (10, 3):
+    if cap in ((10, 0), (10, 3)):
         from . import sm103
         return sm103
     if cap == (12, 0):
         from . import sm120
         return sm120
     raise RuntimeError(
-        f"Unsupported CUDA compute capability {cap}; expected (10, 3) [SM103a] or (12, 0) [SM120a]."
+        f"Unsupported CUDA compute capability {cap}; expected (10, 0) [SM100a], (10, 3) [SM103a], or (12, 0) [SM120a]."
     )
 
 
@@ -44,14 +45,14 @@ def attention(
 
     Pass ``prefix=k.size(1)`` (with finite ``beta``, e.g. ``0.0``) for 0%-sparsity
     dense 4-bit attention (dispatches to the 0-spill dense core on SM120a and the
-    all-block exact path on SM103a).
+    all-block exact path on SM100a/SM103a).
 
     Passing ``perm`` (int32 ``[H, T - p_pin]``) and ``p_pin`` (multiple of 128) fuses
-    token permutation zero-copy into Prep & Core on SM103a.
+    token permutation zero-copy into Prep & Core on SM100a/SM103a.
 
     Passing ``q_norm_weight``/``k_norm_weight`` and/or ``cos``/``sin``
     (``rotary_dim`` in ``{32, 64, 96, 128}``) fuses per-head ``D=128`` QK-RMSNorm
-    and Partial/Full RoPE directly into SM103a Prep kernels.
+    and Partial/Full RoPE directly into SM100a/SM103a Prep kernels.
     """
     backend = get_backend(q.device)
     wants_fuse = (
@@ -64,11 +65,11 @@ def attention(
     )
     if perm is not None and not hasattr(backend, "load_perm"):
         raise NotImplementedError(
-            "Zero-copy perm-fused attention is currently implemented for SM103a (B300)."
+            "Zero-copy perm-fused attention is currently implemented for SM100a (B200) and SM103a (B300)."
         )
     if wants_fuse and not hasattr(backend.api, "qknorm_rope"):
         raise NotImplementedError(
-            "Fused QK-Norm + RoPE prep is currently implemented for SM103a (B300)."
+            "Fused QK-Norm + RoPE prep is currently implemented for SM100a (B200) and SM103a (B300)."
         )
     if perm is not None or wants_fuse:
         return backend.attention(
@@ -111,7 +112,7 @@ def make_front_schedule(
 
 
 def K64BarPermState(T: int, H: int, p_pin: int, *, device="cuda"):
-    """Construct an SM103a tcgen05 FP8 hierarchical K256->K64 online self-refinement workspace."""
+    """Construct an SM100a/SM103a tcgen05 FP8 hierarchical K256->K64 online self-refinement workspace."""
     from .sm103.k64bar_perm import K64BarPermState as _cls
     return _cls(T, H, p_pin, device=device)
 

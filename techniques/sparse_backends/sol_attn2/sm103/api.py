@@ -1,4 +1,4 @@
-"""Full4 BF16 input API for SM103a. Compilation is lazy and content-addressed."""
+"""Full4 BF16 input API for SM100a (B200) and SM103a (B300). Compilation is lazy and content-addressed."""
 from functools import lru_cache
 import math
 from numbers import Real
@@ -9,8 +9,8 @@ from typing import NamedTuple
 
 # Default only after both deployment and packed training have been verified.
 DEFAULT_ARM = 'full4'
-DEPLOY_SHA = '0bf128efef48d22f733e4f848ec1dacb0d9b24e145b59dc5a2d73cff244a29a2'
-TRAIN_SHA = '6c694523f702d4295e7d41b14c27038334a9baa79619c80109a5dd61edf8d132'
+DEPLOY_SHA = 'e8616b22b13a55daf069066571eb78a59fcd374378228132a014abce6b76a7fa'
+TRAIN_SHA = '85b448f3e995a80813f73f2bbc2dde49595e97e2ee4ae46cd72e5b658e406b7c'
 K64BAR_SHA = 'b5779446cdad9e8616d6c29523d9b4e6bfa052910c2448692df7329cd5b5e7f2'
 ANCHOR_SHA = '64e7d2a1f7c526065d424d32b267967c75344920a4f07e643278eba481ea7b69'
 SUPPORTED_ROTARY_DIMS = (0, 32, 64, 96, 128)
@@ -37,17 +37,23 @@ def source(arm, training=False):
     return code
 
 
-@lru_cache(maxsize=4)
-def _load(arm, training):
+@lru_cache(maxsize=8)
+def _load_cap(arm, training, cap):
     from .build import compile_cuda
     root = os.environ.get('TORCH_EXTENSIONS_DIR') or Path.home()/'.cache'/'torch_extensions'
+    tag = f'sm{cap[0]}{cap[1]}'
     with TemporaryDirectory(prefix='sol2_full4_') as d:
-        path = Path(d)/('sol2_sm103_train.cu' if training else 'sol2_sm103_deploy.cu')
+        path = Path(d)/(f'sol2_{tag}_train.cu' if training else f'sol2_{tag}_deploy.cu')
         path.write_text(source(arm,training))
-        mod, _ = compile_cuda(path,cache_root=root)
+        mod, _ = compile_cuda(path,cache_root=root,cap=cap)
     if bool(getattr(mod,'packed_training',False)) != training:
         raise RuntimeError('unexpected Full4 extension')
     return mod
+
+
+def _load(arm, training):
+    import torch
+    return _load_cap(arm, training, torch.cuda.get_device_capability())
 
 
 def load(*, training=False):
@@ -65,24 +71,29 @@ def _check(q, k, v, beta, prefix, torch):
     if type(prefix) is not int or not 0<=prefix<=tk:
         raise ValueError('prefix must be an integer in [0, Tk]')
     if min(h,tq,tk)<=0 or h>65535 or max(tq,tk)>2**31-256 or h*((tq+127)//128)>=2**31:
-        raise ValueError('invalid tensor extent for the SM103a kernels')
+        raise ValueError('invalid tensor extent for the SM100a/SM103a kernels')
     for x,t in ((q,tq),(k,tk),(v,tk)):
         if (x.shape != (1,t,h,128) or x.dtype != torch.bfloat16 or not x.is_cuda
                 or x.device!=q.device or not x.is_contiguous() or x.data_ptr()%16):
             raise ValueError('expected aligned contiguous BF16 [1,T,H,128] on one CUDA device')
-    if torch.cuda.get_device_capability(q.device) != (10,3):
-        raise ValueError('Full4 is compiled for SM103a')
+    if torch.cuda.get_device_capability(q.device) not in ((10,0), (10,3)):
+        raise ValueError('Full4 is compiled for SM100a (B200) or SM103a (B300)')
 
 
-@lru_cache(maxsize=1)
-def _anchors():
+@lru_cache(maxsize=2)
+def _anchors_cap(cap):
     from hashlib import sha256
     from .build import compile_cuda
     path = Path(__file__).with_name('anchors.cu')
     if ANCHOR_SHA is not None and sha256(path.read_bytes()).hexdigest() != ANCHOR_SHA:
         raise RuntimeError('Full4 threshold preparation source mismatch')
     root = os.environ.get('TORCH_EXTENSIONS_DIR') or Path.home()/'.cache'/'torch_extensions'
-    return compile_cuda(path,cache_root=root)[0]
+    return compile_cuda(path,cache_root=root,cap=cap)[0]
+
+
+def _anchors():
+    import torch
+    return _anchors_cap(torch.cuda.get_device_capability())
 
 
 def _inputs(b):
@@ -169,7 +180,7 @@ def qknorm_rope(
     x, *, weight=None, eps=1e-6, cos=None, sin=None, rotary_dim=None, apply_norm=True,
     order=None, out=None, module=None, check_bounds=True,
 ):
-    """Apply fused per-head D=128 RMSNorm + Partial/Full RoPE (and optional 1D order gather) on SM103a."""
+    """Apply fused per-head D=128 RMSNorm + Partial/Full RoPE (and optional 1D order gather) on SM100a/SM103a."""
     import torch
     from .runtime import run_qknorm_rope
     if (not isinstance(x, torch.Tensor) or x.ndim != 4 or x.shape[0] != 1 or x.shape[3] != 128

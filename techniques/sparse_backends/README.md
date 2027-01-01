@@ -203,7 +203,7 @@ but currently uses a single KV split.
 ## Sol-Attn2 (4-bit Blackwell)
 
 Native 4-bit Approx-as-Smoothing sparse and dense attention kernels for NVIDIA
-Blackwell (`SM103a` B300 and `SM120a` RTX PRO 6000 / RTX 5090), including
+Blackwell (`SM100a` B200, `SM103a` B300, and `SM120a` RTX PRO 6000 / RTX 5090), including
 zero-copy token permutation (`FusedPerm`) and `tcgen05` FP8 online `K64_bar`
 reordering, live in [`sol_attn2/`](./sol_attn2/). See
 [`sol_attn2/README.md`](./sol_attn2/README.md) for usage and benchmarks.

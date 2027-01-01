@@ -1,4 +1,4 @@
-// Sol-Attn2 AAS, SM103a. This file is the only translation unit.
+// Sol-Attn2 AAS, SM100a (B200) & SM103a (B300). This file is the only translation unit.
 // One persistent Core launch follows the independent preparation kernels.
 // Each .inl is a lexical scope in this kernel. It must not launch another grid.
 #include <torch/extension.h>
@@ -519,9 +519,43 @@ __device__ __forceinline__ float2 grid_pair(float2 t, float& a, float& b) {
     asm("{ .reg .b64 x,a,r; mov.b64 x,{%2,%3}; mov.b64 a,{%4,%4};"
         " add.rm.f32x2 r,x,a; mov.b64 {%0,%1},r; }"
         : "=f"(y.x), "=f"(y.y) : "f"(t.x), "f"(t.y), "f"(49152.f));
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1030
+    // On SM100a, offload lower clamping from ALU VIMNMX to FMALITE max.f32.
+    const uint32_t ca = __float_as_uint(fmaxf(y.x, __uint_as_float(0x47400010u)));
+    const uint32_t cb = __float_as_uint(fmaxf(y.y, __uint_as_float(0x47400010u)));
+    a = __uint_as_float(((ca + 928u) << 20) | (__float_as_uint(t.x) & 0x80000000u));
+    b = __uint_as_float(((cb + 928u) << 20) | (__float_as_uint(t.y) & 0x80000000u));
+    float oa, ob;
+    asm("add.rn.sat.f32 %0, %1, %2;" : "=f"(oa) : "f"(y.x), "f"(-49152.f));
+    asm("add.rn.sat.f32 %0, %1, %2;" : "=f"(ob) : "f"(y.y), "f"(-49152.f));
+    return make_float2(oa, ob);
+#else
     return make_float2(grid_index(t.x,y.x,a), grid_index(t.y,y.y,b));
+#endif
 }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1030
+__device__ __forceinline__ float fmax3_f32(float a, float b, float c) {
+    float r;
+    asm("max.f32 %0, %1, %2, %3;" : "=f"(r) : "f"(a), "f"(b), "f"(c));
+    return r;
+}
+
+__device__ __forceinline__ float reduce_max16(const float* d) {
+    const float m0 = fmax3_f32(d[0], d[1], d[2]);
+    const float m1 = fmax3_f32(d[3], d[4], d[5]);
+    const float m2 = fmax3_f32(d[6], d[7], d[8]);
+    const float m3 = fmax3_f32(d[9], d[10], d[11]);
+    const float m4 = fmax3_f32(d[12], d[13], d[14]);
+    const float a = fmax3_f32(m0, m1, m2);
+    const float b = fmax3_f32(m3, m4, d[15]);
+    return fmaxf(a, b);
+}
+
+__device__ __forceinline__ float reduce_max32(const float* d) {
+    return fmaxf(reduce_max16(d), reduce_max16(d + 16));
+}
+#else
 __device__ __forceinline__ void exact_max16(uint32_t a, float* d, float& mx) {
     asm volatile("tcgen05.ld.red.sync.aligned.32x32b.x16.max.f32 {%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15}, %16, [%17];"
         : "=f"(d[0]),"=f"(d[1]),"=f"(d[2]),"=f"(d[3]),"=f"(d[4]),"=f"(d[5]),"=f"(d[6]),"=f"(d[7]),"=f"(d[8]),"=f"(d[9]),"=f"(d[10]),"=f"(d[11]),"=f"(d[12]),"=f"(d[13]),"=f"(d[14]),"=f"(d[15]), "=f"(mx) : "r"(a) : "memory");
@@ -533,6 +567,7 @@ __device__ __forceinline__ void tmem_ld32_red_max(uint32_t a, float d[32], float
           "=f"(d[16]),"=f"(d[17]),"=f"(d[18]),"=f"(d[19]),"=f"(d[20]),"=f"(d[21]),"=f"(d[22]),"=f"(d[23]),
           "=f"(d[24]),"=f"(d[25]),"=f"(d[26]),"=f"(d[27]),"=f"(d[28]),"=f"(d[29]),"=f"(d[30]),"=f"(d[31]),"=f"(rmax) : "r"(a) : "memory");
 }
+#endif
 __device__ __forceinline__ void tmem_ld32_raw(uint32_t a, float d[32]) {
     asm volatile("tcgen05.ld.sync.aligned.32x32b.x32.b32 {%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15,%16,%17,%18,%19,%20,%21,%22,%23,%24,%25,%26,%27,%28,%29,%30,%31}, [%32];"
         : "=f"(d[0]),"=f"(d[1]),"=f"(d[2]),"=f"(d[3]),"=f"(d[4]),"=f"(d[5]),"=f"(d[6]),"=f"(d[7]),
@@ -1483,8 +1518,12 @@ __device__ __forceinline__ void wg_run_exact_v3(
             for (int k = tail_len64; k < 64; ++k) tmem_st1_f(col + (uint32_t)k, -INFINITY);
             asm volatile("tcgen05.wait::st.sync.aligned;" ::: "memory");
         }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1030
+        tmem_ld32_raw(addr_s_col + 0u, &sL[0]);
+#else
         exact_max16(addr_s_col + 0u, &sL[0], peak16[0]);
         exact_max16(addr_s_col + 16u, &sL[16], peak16[1]);
+#endif
     };
     if (n_ep) acquire_scores(0,0u);
 #pragma unroll 1
@@ -1495,12 +1534,29 @@ __device__ __forceinline__ void wg_run_exact_v3(
             apx_L = __bfloat162float(sm.sApxEx[iL][row]);
             apx_R = __bfloat162float(sm.sApxEx[iR][row]);
         }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1030
+        tmem_ld32_raw(addr_s_col + 32u, &sL[32]);
+        tmem_ld32_raw(addr_s_col + 64u, &sR[0]);
+        tmem_ld32_raw(addr_s_col + 96u, &sR[32]);
+        asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+        asm volatile("tcgen05.fence::before_thread_sync;" ::: "memory");
+        mbar_arrive(mb_se);
+        peak16[0] = reduce_max16(&sL[0]);
+        peak16[1] = reduce_max16(&sL[16]);
+        peak16[2] = reduce_max16(&sL[32]);
+        peak16[3] = reduce_max16(&sL[48]);
+        peak16[4] = reduce_max16(&sR[0]);
+        peak16[5] = reduce_max16(&sR[16]);
+        peak16[6] = reduce_max16(&sR[32]);
+        peak16[7] = reduce_max16(&sR[48]);
+#else
         exact_max16(addr_s_col + 32u, &sL[32], peak16[2]);
         exact_max16(addr_s_col + 48u, &sL[48], peak16[3]);
         exact_max16(addr_s_col + 64u, &sR[0], peak16[4]);
         exact_max16(addr_s_col + 80u, &sR[16], peak16[5]);
         exact_max16(addr_s_col + 96u, &sR[32], peak16[6]);
         exact_max16(addr_s_col + 112u, &sR[48], peak16[7]);
+#endif
         float shift;
 
         float units[8];
@@ -1517,9 +1573,11 @@ __device__ __forceinline__ void wg_run_exact_v3(
             const float m2 = fmaxf(pre2.x,pre2.y);
             const float m3 = fmaxf(pre3.x,pre3.y);
             const float mR = fmaxf(m2,m3);
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ >= 1030
         asm volatile("tcgen05.wait::ld.sync.aligned;" :: "f"(mL),"f"(mR) : "memory");
         asm volatile("tcgen05.fence::before_thread_sync;" ::: "memory");
         mbar_arrive(mb_se);
+#endif
             const float mine = __fadd_ru(__fsub_rn(fmaxf(mL,mR),basis),8388596.f);
             sm.sPairMax[br_ph ^ (ep & 1)][st][row] = mine;
             asm volatile("barrier.cta.sync 5, 256;" ::: "memory");
@@ -2352,11 +2410,23 @@ for (int cg = 0; cg <= NB_A256; ++cg) {
         asm volatile("tcgen05.wait::st.sync.aligned;" ::: "memory");
     }
     float sL[64], sR[64], m0, m1, m2, m3;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 1030
+    tmem_ld32_raw(s_col + row_tmem +  0u, &sL[0]);
+    tmem_ld32_raw(s_col + row_tmem + 32u, &sL[32]);
+    tmem_ld32_raw(s_col + row_tmem + 64u, &sR[0]);
+    tmem_ld32_raw(s_col + row_tmem + 96u, &sR[32]);
+    asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+    m0 = reduce_max32(&sL[0]);
+    m1 = reduce_max32(&sL[32]);
+    m2 = reduce_max32(&sR[0]);
+    m3 = reduce_max32(&sR[32]);
+#else
     tmem_ld32_red_max(s_col + row_tmem +  0u, &sL[0],  m0);
     tmem_ld32_red_max(s_col + row_tmem + 32u, &sL[32], m1);
     tmem_ld32_red_max(s_col + row_tmem + 64u, &sR[0],  m2);
     tmem_ld32_red_max(s_col + row_tmem + 96u, &sR[32], m3);
     asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+#endif
 
     if (__builtin_expect(cg == 0, 0)) {
         float rm = fmaxf(fmaxf(m0, m1), fmaxf(m2, m3)) * sl2;
@@ -2762,7 +2832,7 @@ bool center_keys(torch::Tensor k, torch::Tensor mu) {
     if (!(h>0 && h<=64 && ((nb>=64 && nb<=640) || (nb>=1021 && nb<=1536)))) return false;
     c10::cuda::CUDAGuard guard(k.device());
     const auto* props = at::cuda::getCurrentDeviceProperties();
-    if (props->major!=10 || props->minor!=3) return false;
+    if (props->major!=10 || (props->minor!=0 && props->minor!=3)) return false;
     const float factor = float(h*128)/float(h*128*nb);
     const dim3 grid(16,h);
     if (nb<=640) {

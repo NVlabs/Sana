@@ -13,6 +13,7 @@ import torch.nn.functional as F
 
 import sol_attn2
 from sol_attn2.sm103 import api as sm103_api
+from sol_attn2.sm103 import build as sm103_build
 from sol_attn2.sm103 import fixed as sm103_fixed
 from sol_attn2.sm103 import k64bar_perm as sm103_k64bar
 from sol_attn2.sm103 import runtime as sm103_runtime
@@ -21,8 +22,9 @@ from sol_attn2.sm120 import build as sm120_build
 from sol_attn2.sm120 import fixed as sm120_fixed
 
 _CAP = torch.cuda.get_device_capability() if torch.cuda.is_available() else None
-_HAS_BLACKWELL = _CAP in ((10, 3), (12, 0))
-_HAS_SM103 = _CAP == (10, 3)
+_HAS_BLACKWELL = _CAP in ((10, 0), (10, 3), (12, 0))
+_HAS_SM10X = _CAP in ((10, 0), (10, 3))
+_HAS_SM103 = _HAS_SM10X
 
 
 def test_import_does_not_initialize_cuda():
@@ -39,8 +41,13 @@ def test_import_does_not_initialize_cuda():
 
 
 def test_sm103_native_source_integrity():
-    sm103_api.source(sm103_api.DEFAULT_ARM, training=False)
+    deploy = sm103_api.source(sm103_api.DEFAULT_ARM, training=False)
     sm103_api.source(sm103_api.DEFAULT_ARM, training=True)
+    assert "reduce_max16" in deploy and "tcgen05.ld.red" in deploy
+    assert sm103_build.gencode_flag((10, 0)) == "-gencode=arch=compute_100a,code=sm_100a"
+    assert sm103_build.gencode_flag((10, 3)) == "-gencode=arch=compute_103a,code=sm_103a"
+    with pytest.raises(RuntimeError, match="Unsupported CUDA compute capability"):
+        sm103_build.gencode_flag((9, 0))
     root = Path(sm103_api.__file__).parent
     assert sha256((root / "anchors.cu").read_bytes()).hexdigest() == sm103_api.ANCHOR_SHA
     assert sha256((root / "k64bar_perm.cu").read_bytes()).hexdigest() == sm103_api.K64BAR_SHA
@@ -160,7 +167,7 @@ def _structured_qkv(T: int, H: int, *, seed: int = 7):
     return tuple(x.to(torch.bfloat16).contiguous() for x in (q, k, v))
 
 
-@pytest.mark.skipif(not _HAS_BLACKWELL, reason="requires SM103a (B300) or SM120a (RTX PRO 6000 / 5090)")
+@pytest.mark.skipif(not _HAS_BLACKWELL, reason="requires SM100a (B200), SM103a (B300), or SM120a (RTX PRO 6000 / 5090)")
 def test_blackwell_dense_and_sparse_forward_and_backward():
     T, H = 2048, 4
     q, k, v = _structured_qkv(T, H, seed=7)
@@ -194,7 +201,7 @@ def test_blackwell_dense_and_sparse_forward_and_backward():
         assert g is not None and g.shape == q.shape and torch.isfinite(g).all()
 
 
-@pytest.mark.skipif(not _HAS_SM103, reason="requires SM103a (B300) for zero-copy FusedPerm & tcgen05 K64_bar")
+@pytest.mark.skipif(not _HAS_SM10X, reason="requires SM100a (B200) or SM103a (B300) for zero-copy FusedPerm & tcgen05 K64_bar")
 def test_sm103_fused_perm_and_k64bar_step():
     T, H, prefix, p_pin = 4096, 4, 256, 256
     q, k, v = _structured_qkv(T, H, seed=11)
@@ -232,7 +239,7 @@ def test_sm103_fused_perm_and_k64bar_step():
     assert out_t.shape == qt.shape and torch.isfinite(out_t).all()
 
 
-@pytest.mark.skipif(not _HAS_SM103, reason="requires SM103a (B300)")
+@pytest.mark.skipif(not _HAS_SM10X, reason="requires SM100a (B200) or SM103a (B300)")
 def test_sm103_fused_moments_and_in_core_exact_prefix():
     T, H, prefix = 4096, 4, 256
     q, k, v = _structured_qkv(T, H, seed=19)
@@ -288,7 +295,7 @@ def _ref_rmsnorm_rope(x: torch.Tensor, w: torch.Tensor | None, eps: float, cos: 
     return y.to(torch.bfloat16).contiguous()
 
 
-@pytest.mark.skipif(not _HAS_SM103, reason="requires SM103a (B300)")
+@pytest.mark.skipif(not _HAS_SM10X, reason="requires SM100a (B200) or SM103a (B300)")
 def test_sm103_fused_qknorm_rope_parity():
     # Non-multiple-of-64 length exercises tail-row padding and warp-uniform shuffles.
     T, H, prefix, p_pin = 2117, 4, 256, 256

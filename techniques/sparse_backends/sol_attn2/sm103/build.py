@@ -12,15 +12,28 @@ import time
 import torch
 from torch.utils.cpp_extension import load
 
-FLAGS = ["-O3", "--use_fast_math", "-gencode=arch=compute_103a,code=sm_103a"]
+SUPPORTED_CAPS = ((10, 0), (10, 3))
+BASE_FLAGS = ["-O3", "--use_fast_math"]
+FLAGS = [*BASE_FLAGS, "-gencode=arch=compute_103a,code=sm_103a"]
 _LOG = logging.getLogger(__name__)
 
 
-def compile_cuda(entry, *, headers=False, cache_root=None, ldflags=None, extra_flags=None):
+def gencode_flag(cap=None):
+    """Return the nvcc -gencode flag for SM100a (B200) or SM103a (B300)."""
+    if cap is None:
+        cap = torch.cuda.get_device_capability()
+    if cap == (10, 0):
+        return "-gencode=arch=compute_100a,code=sm_100a"
+    if cap == (10, 3):
+        return "-gencode=arch=compute_103a,code=sm_103a"
+    raise RuntimeError(f"Unsupported CUDA compute capability {cap}; expected (10, 0) [SM100a] or (10, 3) [SM103a].")
+
+
+def compile_cuda(entry, *, headers=False, cache_root=None, ldflags=None, extra_flags=None, cap=None):
     files = [entry]
     if headers:
         files += sorted(p for p in entry.parent.rglob("*") if p.suffix in {".cuh", ".inl"})
-    flags = list(FLAGS) + list(extra_flags or ())
+    flags = [*BASE_FLAGS, gencode_flag(cap)] + list(extra_flags or ())
     inputs = {str(f.relative_to(entry.parent)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     build = dict(files=inputs, flags=flags, ldflags=list(ldflags or ()), torch=str(torch.__version__),
                  cuda=torch.version.cuda, nvcc=subprocess.check_output(["nvcc", "--version"], text=True).strip())

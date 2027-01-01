@@ -10,13 +10,14 @@ with zero-copy token permutation (`FusedPerm`) and deterministic `tcgen05` FP8 h
 
 | GPU architecture | Target GPUs | Package | 4-bit AaS Sparse | 4-bit Dense (0% sp.) | Zero-Copy `FusedPerm` + `K64_bar` | Frozen-Mask Backward |
 |---|---|---|:-:|:-:|:-:|:-:|
-| **SM103a** `(10, 3)` | NVIDIA B300 / GB300 | `sol_attn2.sm103` | Yes | Yes (`prefix=T_k`) | Yes (`tcgen05` FP8) | Yes |
+| **SM100a** `(10, 0)` | NVIDIA B200 / GB200 | `sol_attn2.sm103` (`sm_100a`) | Yes | Yes (`prefix=T_k`) | Yes (`tcgen05` FP8) | Yes |
+| **SM103a** `(10, 3)` | NVIDIA B300 / GB300 | `sol_attn2.sm103` (`sm_103a`) | Yes | Yes (`prefix=T_k`) | Yes (`tcgen05` FP8) | Yes |
 | **SM120a** `(12, 0)` | RTX PRO 6000 / RTX 5090 | `sol_attn2.sm120` | Yes | Yes (0-spill `dense_core`) | — | Yes |
 
 ## Requirements & Installation
 
 - Python ≥ 3.10, PyTorch ≥ 2.10, Ninja
-- CUDA Toolkit ≥ 12.8 (`nvcc` targeting `sm_103a` or `sm_120a`)
+- CUDA Toolkit ≥ 12.8 (`nvcc` targeting `sm_100a`, `sm_103a`, or `sm_120a`)
 
 From the repository root:
 
@@ -32,7 +33,7 @@ Native `.cu` kernels are SHA-256 verified and compiled lazily into `TORCH_EXTENS
 All kernels accept contiguous, 16-byte aligned CUDA BF16 tensors in `[1, T, H, 128]` BTHD layout
 (post-RoPE). FP32 routing moments locally scope `allow_tf32=False` without mutating caller state.
 
-### 1. 4-bit Sparse & Dense Attention (SM103a & SM120a)
+### 1. 4-bit Sparse & Dense Attention (SM100a, SM103a & SM120a)
 
 ```python
 import sol_attn2
@@ -46,7 +47,7 @@ out = sol_attn2.attention(q, k, v, beta=1.35, prefix=479)
 out_dense = sol_attn2.attention(q, k, v, beta=0.0, prefix=k.size(1))
 ```
 
-### 2. Zero-Copy `FusedPerm` & Online `K64_bar` Reordering (SM103a)
+### 2. Zero-Copy `FusedPerm` & Online `K64_bar` Reordering (SM100a & SM103a)
 
 ```python
 import sol_attn2
@@ -91,8 +92,8 @@ python3 techniques/sparse_backends/sol_attn2/benchmarks/bench_kernel.py \
 
 ```text
 sol_attn2/
-├── __init__.py          # Lazy unified SM103a / SM120a dispatch
-├── sm103/               # NVIDIA B300 (SM103a) Full4, FusedPerm & tcgen05 FP8 K64_bar
+├── __init__.py          # Lazy unified SM100a / SM103a / SM120a dispatch
+├── sm103/               # NVIDIA B200 (SM100a) & B300 (SM103a) Full4, FusedPerm & tcgen05 FP8 K64_bar
 ├── sm120/               # RTX PRO 6000 / RTX 5090 (SM120a) Full4 & 0-spill dense_core
 ├── benchmarks/          # Unified kernel latency + cuobjdump SASS spill audit
 └── NOTICE.md            # Third-party attribution notices

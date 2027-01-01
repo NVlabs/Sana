@@ -1,10 +1,10 @@
-"""Unified Blackwell (SM103a B300 & SM120a RTX PRO 6000 / RTX 5090) benchmark for Sol-Attn2.
+"""Unified Blackwell (SM100a B200, SM103a B300 & SM120a RTX PRO 6000 / RTX 5090) benchmark for Sol-Attn2.
 
 Measures:
   1. Dense BF16 SDPA baseline (PyTorch SDPA)
   2. 4-bit Sol-Attn2 Dense fast path (0% sparsity, ``prefix=T``)
   3. 4-bit Sol-Attn2 Sparse Core & Full Forward (Prep + Core)
-  4. On SM103a (B300): zero-copy permutation-fused attention & tcgen05 FP8 K64_bar
+  4. On SM100a (B200) / SM103a (B300): zero-copy permutation-fused attention & tcgen05 FP8 K64_bar
      hierarchical K256->K64 self-refinement, plus optional ``--audit-sass`` zero-spill check.
 
 Examples:
@@ -131,16 +131,17 @@ def run_benchmark(args):
         f"{dense_ms / dense4_ms:.2f}x vs Dense)"
     )
 
-    if cap == (10, 3):
+    if cap in ((10, 0), (10, 3)):
         from sol_attn2 import sm103
 
+        arch_tag = f"SM{cap[0]}{cap[1]}"
         mod = sm103.load(training=False)
         mod_perm = sm103.load_perm()
         mod_k64 = sm103.load_k64bar()
         if args.audit_sass:
-            audit_zero_spill(mod.__file__, "SM103_CORE")
-            audit_zero_spill(mod_perm.__file__, "SM103_CORE_PERM")
-            audit_zero_spill(mod_k64.__file__, "SM103_K64_PERM")
+            audit_zero_spill(mod.__file__, f"{arch_tag}_CORE")
+            audit_zero_spill(mod_perm.__file__, f"{arch_tag}_CORE_PERM")
+            audit_zero_spill(mod_k64.__file__, f"{arch_tag}_K64_PERM")
 
         target_density = None if (args.target_density is None or args.target_density < 0) else args.target_density
         if target_density is not None:
@@ -262,7 +263,7 @@ def run_benchmark(args):
             f"forward={fwd_ms:.3f} ms ({dense_ms / fwd_ms:.2f}x vs Dense)"
         )
     else:
-        raise RuntimeError(f"Unsupported SM{cap[0]}{cap[1]}; expected SM103a or SM120a.")
+        raise RuntimeError(f"Unsupported SM{cap[0]}{cap[1]}; expected SM100a, SM103a, or SM120a.")
 
     if args.out_json:
         with open(args.out_json, "w") as fh:

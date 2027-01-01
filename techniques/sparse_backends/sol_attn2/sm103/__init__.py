@@ -1,4 +1,4 @@
-"""Full4 4-bit Approx-as-Smoothing sparse attention for SM103a (NVIDIA B300)."""
+"""Full4 4-bit Approx-as-Smoothing sparse attention for SM100a (NVIDIA B200) and SM103a (NVIDIA B300)."""
 from .api import DEFAULT_ARM, State, attention, load, qknorm_rope
 from .k64bar_perm import (
     K64BarPermState,

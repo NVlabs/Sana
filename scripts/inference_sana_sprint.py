@@ -353,8 +353,10 @@ if __name__ == "__main__":
     dataset = "MJHQ-30K" if args.json_file and "MJHQ-30K" in args.json_file else args.dataset
     if args.ablation_selections and args.ablation_key:
         for ablation_factor in args.ablation_selections:
-            setattr(args, args.ablation_key, eval(ablation_factor))
-            print(f"Setting {args.ablation_key}={eval(ablation_factor)}")
+            # the selections are parsed as floats, but step has to stay an int
+            ablation_factor = type(getattr(args, args.ablation_key))(ablation_factor)
+            setattr(args, args.ablation_key, ablation_factor)
+            print(f"Setting {args.ablation_key}={ablation_factor}")
             sample_steps = args.step if args.step != -1 else sample_steps_dict[args.sampling_algo]
 
             save_root = create_save_root(args, dataset, epoch_name, step_name, sample_steps, guidance_type)

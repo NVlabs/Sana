@@ -206,7 +206,12 @@ def generate_img(
         )[0]
     elif sampler == "flow_euler":
         flow_solver = FlowEuler(
-            model, condition=caption_embs, uncondition=null_y, cfg_scale=scale, model_kwargs=model_kwargs
+            model,
+            condition=caption_embs,
+            uncondition=null_y,
+            cfg_scale=scale,
+            flow_shift=flow_shift,
+            model_kwargs=model_kwargs,
         )
         samples = flow_solver.sample(
             z,

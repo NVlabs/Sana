@@ -140,7 +140,12 @@ def log_validation(accelerator, config, model, logger, step, device, vae=None, i
                 )
             elif sampler == "flow_euler":
                 flow_solver = FlowEuler(
-                    model, condition=caption_embs, uncondition=null_y, cfg_scale=4.5, model_kwargs=model_kwargs
+                    model,
+                    condition=caption_embs,
+                    uncondition=null_y,
+                    cfg_scale=4.5,
+                    flow_shift=config.scheduler.flow_shift,
+                    model_kwargs=model_kwargs,
                 )
                 denoised = flow_solver.sample(z, steps=28)
             elif sampler == "flow_dpm-solver":

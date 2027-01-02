@@ -183,7 +183,12 @@ def visualize(config, args, model, items, bs, sample_steps, cfg_scale, pag_scale
                 )[0]
             elif args.sampling_algo == "flow_euler":
                 flow_solver = FlowEuler(
-                    model, condition=caption_embs, uncondition=null_y, cfg_scale=cfg_scale, model_kwargs=model_kwargs
+                    model,
+                    condition=caption_embs,
+                    uncondition=null_y,
+                    cfg_scale=cfg_scale,
+                    flow_shift=flow_shift,
+                    model_kwargs=model_kwargs,
                 )
                 samples = flow_solver.sample(
                     z,

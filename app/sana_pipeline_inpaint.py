@@ -421,6 +421,7 @@ class SanaPipelineInpaint(nn.Module):
                         condition=caption_embs,
                         uncondition=null_y,
                         cfg_scale=guidance_scale,
+                        flow_shift=self.flow_shift,
                         model_kwargs=model_kwargs,
                     )
                     sample = flow_solver.sample(

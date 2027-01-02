@@ -24,7 +24,7 @@ import torch
 from accelerate.state import DistributedType
 
 from diffusion.utils.logger import get_root_logger
-from tools.download import find_model
+from tools.download import find_model, load_torch_file
 
 
 def save_checkpoint(
@@ -366,7 +366,7 @@ def load_checkpoint_fsdp(
 
         # Load metadata to get video_step and image_step
         try:
-            metadata = torch.load(os.path.join(checkpoint, "metadata.pth"), map_location="cpu")
+            metadata = load_torch_file(os.path.join(checkpoint, "metadata.pth"))
         except Exception:
             metadata = {}
 

@@ -17,8 +17,10 @@
 Functions for downloading pre-trained Sana models
 """
 import argparse
+import codecs
 import os
 
+import numpy as np
 import torch
 from termcolor import colored
 from torchvision.datasets.utils import download_url
@@ -26,6 +28,26 @@ from torchvision.datasets.utils import download_url
 from sana.tools import hf_download_or_fpath
 
 pretrained_models = {}
+
+# Training checkpoints store the NumPy RNG state, which torch.load rejects by default since PyTorch 2.6.
+# The module is numpy.core in files written with NumPy 1.x and numpy._core with NumPy 2.x.
+_reconstruct = np.empty(0).__reduce__()[0]
+RNG_STATE_GLOBALS = [
+    (_reconstruct, "numpy.core.multiarray._reconstruct"),
+    (_reconstruct, "numpy._core.multiarray._reconstruct"),
+    np.ndarray,
+    np.dtype,
+    np.dtypes.UInt32DType,
+    codecs.encode,
+]
+
+
+def load_torch_file(path):
+    """
+    Loads a .pth/.bin file on the CPU, including our training checkpoints with their NumPy RNG state.
+    """
+    with torch.serialization.safe_globals(RNG_STATE_GLOBALS):
+        return torch.load(path, map_location="cpu")
 
 
 def find_model(model_name):
@@ -58,7 +80,7 @@ def find_model(model_name):
             )
         return {"state_dict": state_dict}
     else:
-        return torch.load(model_name, map_location=lambda storage, loc: storage)
+        return load_torch_file(model_name)
 
 
 def download_model(model_name):

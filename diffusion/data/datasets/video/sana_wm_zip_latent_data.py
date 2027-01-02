@@ -73,6 +73,7 @@ class SanaWMZipLatentDataset(Dataset):
         return_chunk_plucker: bool = False,
         vae_ratio: tuple[int, int] = (8, 32),
         cam_sample_strategy: str = "last",
+        config=None,
         **_: object,
     ) -> None:
         del transform
@@ -117,7 +118,10 @@ class SanaWMZipLatentDataset(Dataset):
         if sort_dataset:
             self.dataset.sort(key=lambda item: (item["dataset_name"], item["key"]))
         elif self.shuffle_dataset:
-            random.shuffle(self.dataset)
+            # The distributed sampler splits the dataset by index, so every rank needs the same order.
+            # The global random state can't be used here: the training script seeds it per rank.
+            seed = getattr(getattr(config, "train", None), "seed", None) or 0
+            random.Random(seed).shuffle(self.dataset)
 
         self.ori_imgs_nums = len(self.dataset)
         if length is not None and int(length) > 0:
